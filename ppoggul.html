@@ -26,7 +26,7 @@
     <span class="grp"><button class="btn gray" id="btnL">◀</button><button class="btn gray" id="btnR">▶</button></span>
     <span class="grp"><button class="btn act" id="btnJump">점프</button><button class="btn act" id="btnShoot">거품</button></span>
   </div>
-  <div class="pad"><button class="btn" id="go">시작하기</button></div>
+  <div class="pad"><span style="font-size:14px;color:#666">레벨 <select id="lvSel"></select></span> <button class="btn" id="go">시작하기</button></div>
 </div>
 <script src="sound.js?v=51"></script>
 <script src="touchfx.js?v=3"></script>
@@ -167,6 +167,9 @@
     ["....XX....", "...XXXX...", "..XXXXXX..", "..XXXXXX..", "...XXXX...", "....XX...."],  // 13: 다이아몬드
     ["...X......", ".X........", "...X......", ".X........", "...X......", "XXXXXXXXXX"]   // 14: 좁은 스위치백(최고난도)
   ];
+  // 레벨을 직접 골라서 확인할 수 있게(실기에서 레벨별로 하나씩 점검하기 위함)
+  // — breakout.html의 레벨 선택 드롭다운과 같은 패턴.
+  var LEVEL_NAMES = ['환영 선반', '지그재그 계단', '기둥+다리', '방 구조', '모래시계', '흩뿌림+큰 선반', '한쪽 계단', '쌍둥이 기둥', '사선 교차', '좁은 굴뚝', 'S자 스파이럴', '작은 주머니', '다이아몬드', '좁은 스위치백'];
   function seededRandom(seed) {
     var s = seed % 2147483647; if (s <= 0) s += 2147483646;
     return function () { s = s * 16807 % 2147483647; return (s - 1) / 2147483646; };
@@ -239,7 +242,8 @@
     bubbles = []; fruits = []; resetPlayer();
   }
   function newGame() {
-    levelIdx = 0; score = 0; lives = 3; state = 'run';
+    var selIdx = parseInt($('lvSel').value, 10); if (isNaN(selIdx)) selIdx = 0;
+    levelIdx = selIdx; score = 0; lives = 3; state = 'run';
     loadLevel(levelIdx);
     $('msg').textContent = '레벨 ' + (levelIdx + 1) + ' · 적 ' + enemies.length + '마리를 모두 가둬서 터뜨리세요';
     $('go').textContent = '다시 시작';
@@ -277,9 +281,18 @@
     levelIdx++;
     loadLevel(levelIdx);
     $('msg').textContent = '레벨 ' + (levelIdx + 1) + '! 적 ' + enemies.length + '마리를 모두 가둬서 터뜨리세요';
+    $('lvSel').value = levelIdx % LEVELS.length;
   }
 
   $('go').onclick = newGame;
+  // 게임 중이 아닐 때는 레벨을 바꾸면 바로 그 레벨 모양을 미리 보여준다
+  // (레벨별로 하나씩 확인하기 편하도록).
+  $('lvSel').onchange = function () {
+    if (state === 'run') return;
+    levelIdx = parseInt(this.value, 10) || 0;
+    loadLevel(levelIdx);
+    draw();
+  };
 
   function doJump() {
     if (state !== 'run') { newGame(); return; }
@@ -541,6 +554,13 @@
     var r = window.requestAnimationFrame || window.webkitRequestAnimationFrame;
     if (r) r.call(window, loop); else setTimeout(loop, 16);
   }
+
+  (function () {
+    var sel = $('lvSel'), i, o;
+    for (i = 0; i < LEVELS.length; i++) {
+      o = document.createElement('option'); o.value = i; o.textContent = '레벨 ' + (i + 1) + ' · ' + LEVEL_NAMES[i]; sel.appendChild(o);
+    }
+  })();
 
   levelIdx = 0; score = 0; lives = 3;
   loadLevel(0);
