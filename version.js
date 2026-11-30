@@ -3,6 +3,6 @@
 // - 그 외 자잘한 업데이트(버그 수정, 레벨 추가, 작은 기능): 마지막 숫자를
 //   0.x.1, 0.x.2 처럼 올림
 // 정식 릴리즈 개념이 없는 개인 저장소라 1.0은 없음 — 계속 0.x(.y)로만 올라감.
-window.APP_VERSION = '0.8.7';
-window.APP_VERSION_NOTE = '뽀글뽀글: 사탕(스피드/연사/파워 거품/시간정지) 아이템 추가 — 원작처럼 먹으면 한동안 능력이 바뀜';
+window.APP_VERSION = '0.8.8';
+window.APP_VERSION_NOTE = '뽀글뽀글: 버튼뿐 아니라 화면 좌/우를 누르고 있어도 그 방향으로 이동하게 추가(bouncejump.html과 같은 방식)';
 window.APP_VERSION_DATE = '2026-11-30';

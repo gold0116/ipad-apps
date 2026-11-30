@@ -21,7 +21,7 @@
 <div class="top"><a href="index.html">‹ 홈</a> 뽀글뽀글</div>
 <div class="wrap">
   <canvas id="cv" width="300" height="460"></canvas>
-  <div id="msg">◀▶로 이동, 점프로 발판을 오르고, 거품으로 적을 가둔 뒤 뛰어들어 터뜨리세요!<br>천장까지 떠오르기 전에 터뜨려야 해요 — 너무 늦으면 적이 더 빠르게 풀려나요.<br>가끔 보이는 사탕을 먹으면 잠깐 스피드·연사·파워 거품·시간정지 같은 능력이 생겨요!</div>
+  <div id="msg">◀▶(또는 화면 좌/우를 누르고 있기)로 이동, 점프로 발판을 오르고, 거품으로 적을 가둔 뒤 뛰어들어 터뜨리세요!<br>천장까지 떠오르기 전에 터뜨려야 해요 — 너무 늦으면 적이 더 빠르게 풀려나요.<br>가끔 보이는 사탕을 먹으면 잠깐 스피드·연사·파워 거품·시간정지 같은 능력이 생겨요!</div>
   <div class="padctl">
     <span class="grp"><button class="btn gray" id="btnL">◀</button><button class="btn gray" id="btnR">▶</button></span>
     <span class="grp"><button class="btn act" id="btnJump">점프</button><button class="btn act" id="btnShoot">거품</button></span>
@@ -116,6 +116,35 @@
   bindHold($('btnR'), function () { rightHeld = true; }, function () { rightHeld = false; });
   bindPress($('btnJump'), function () { doJump(); });
   bindPress($('btnShoot'), function () { doShoot(); });
+  // 캔버스 좌/우 반을 누르고 있어도 그 방향으로 이동(버튼은 그대로 보조
+  // 수단으로 유지) — bouncejump.html과 같은 패턴. 버튼과 캔버스 터치를
+  // 동시에 다르게 누르는 경우를 대비해, 이 캔버스 터치가 직접 세운 쪽만
+  // 떼어서 꺼준다(둘 다 무조건 꺼버리면 반대쪽 버튼을 누르고 있던 게
+  // 캔버스 터치를 뗄 때 같이 꺼져버리는 문제가 생김).
+  var canvasHoldSide = null;
+  function canvasX(clientX) { var r = cv.getBoundingClientRect(); return (clientX - r.left) / r.width * W; }
+  function pressCanvasSide(x) {
+    canvasHoldSide = x < W / 2 ? 'left' : 'right';
+    if (canvasHoldSide === 'left') leftHeld = true; else rightHeld = true;
+  }
+  function releaseCanvasSide() {
+    if (canvasHoldSide === 'left') leftHeld = false; else if (canvasHoldSide === 'right') rightHeld = false;
+    canvasHoldSide = null;
+  }
+  cv.addEventListener('touchstart', function (e) {
+    e.preventDefault();
+    if (state !== 'run') return;
+    pressCanvasSide(canvasX(e.touches[0].clientX));
+  }, false);
+  cv.addEventListener('touchmove', function (e) { e.preventDefault(); }, false);
+  cv.addEventListener('touchend', function (e) { e.preventDefault(); releaseCanvasSide(); }, false);
+  cv.addEventListener('touchcancel', function () { releaseCanvasSide(); }, false);
+  cv.addEventListener('mousedown', function (e) {
+    if (state !== 'run') return;
+    pressCanvasSide(canvasX(e.clientX));
+  }, false);
+  cv.addEventListener('mouseup', releaseCanvasSide, false);
+  cv.addEventListener('mouseleave', releaseCanvasSide, false);
   document.addEventListener('keydown', function (e) {
     if (e.keyCode === 37) leftHeld = true;
     else if (e.keyCode === 39) rightHeld = true;
