@@ -12,25 +12,7 @@
   #stats { text-align: center; font-size: 15px; color: #666; margin: 2px 0 8px; }
   #stats b { color: #222; }
   #boardWrap { overflow: auto; -webkit-overflow-scrolling: touch; text-align: center; }
-  #board { position: relative; margin: 0 auto; }
-  .mj {
-    position: absolute; border-radius: 5px; background: #fdfdf2; border: 1px solid #c9c2a8;
-    box-shadow: 1px 1px 0 #b9b190, 2px 2px 0 #a8a07a;
-    display: flex; align-items: center; justify-content: center;
-    font-weight: bold; -webkit-user-select: none; cursor: pointer;
-  }
-  .mj.blocked { filter: brightness(.72); cursor: default; }
-  .mj.sel { box-shadow: 0 0 0 3px #2f6fed, 1px 1px 0 #b9b190, 2px 2px 0 #a8a07a; }
-  .mj.hint { box-shadow: 0 0 0 3px #ffb23e, 1px 1px 0 #b9b190, 2px 2px 0 #a8a07a; }
-  /* 통/삭/만 수패: 글자 대신 주사위 눈 같은 점 패턴(개수+모양)으로 구분 —
-     같은 모양·색이면 바로 같은 타일인 걸 알아볼 수 있게(읽지 않아도 됨) */
-  .pip { position: absolute; background: currentColor; }
-  .k-c { color: #1a56db; } .k-c .pip { border-radius: 50%; }
-  .k-b { color: #1a7f3c; } .k-b .pip { border-radius: 3px; }
-  .k-m { color: #b5451f; } .k-m .pip { border-radius: 2px; }
-  .k-w { color: #fff; }
-  .k-dr { background: #e5484d; color: #fff; } .k-dg { background: #1a7f3c; color: #fff; } .k-dw { background: #fbf8ee; }
-  .k-f { background: #ffd6e8; color: #8a2a55; } .k-s { background: #fff3b0; color: #7a5a00; }
+  #board { display: block; margin: 0 auto; -webkit-user-select: none; cursor: pointer; }
   #msg { text-align: center; font-size: 15px; font-weight: bold; min-height: 20px; margin: 8px 0; color: #c33; }
   #ctrls { text-align: center; margin-top: 4px; }
 </style>
@@ -40,7 +22,7 @@
 <div class="wrap">
   <select id="boardsel"></select>
   <div id="stats">남은 <b id="left">-</b>개 · 시간 <b id="time">0:00</b> · 최고 <b id="best">-</b></div>
-  <div id="boardWrap"><div id="board"></div></div>
+  <div id="boardWrap"><canvas id="board"></canvas></div>
   <div id="msg"></div>
   <div id="ctrls">
     <button class="btn" id="hintBtn">힌트</button>
@@ -75,34 +57,25 @@
     8: [[0, 0], [0, 1], [0, 2], [1, 0], [1, 2], [2, 0], [2, 1], [2, 2]],
     9: [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [2, 0], [2, 1], [2, 2]]
   };
-  function pipHTML(n, shape) {
-    var mask = PIP_MASKS[n], cellPct = 100 / 3;
-    var dims = shape === 'bar' ? { w: 13, h: 30 } : { w: 24, h: 24 };
-    var html = '';
-    for (var i = 0; i < mask.length; i++) {
-      var left = mask[i][1] * cellPct + (cellPct - dims.w) / 2;
-      var top = mask[i][0] * cellPct + (cellPct - dims.h) / 2;
-      html += '<span class="pip ' + shape + '" style="left:' + left + '%;top:' + top + '%;width:' + dims.w + '%;height:' + dims.h + '%"></span>';
-    }
-    return html;
-  }
+  // 점 하나의 크기(타일 크기 대비 비율) — 모양별로 원래 CSS %값과 동일하게
+  var PIP_DIMS = { bar: { w: 0.13, h: 0.30 }, circle: { w: 0.24, h: 0.24 }, square: { w: 0.24, h: 0.24 } };
   var KIND = [];
   (function () {
     var i;
-    for (i = 0; i < 9; i++) KIND.push({ cls: 'k-c', n: i + 1, shape: 'circle' });
-    for (i = 0; i < 9; i++) KIND.push({ cls: 'k-b', n: i + 1, shape: 'bar' });
-    for (i = 0; i < 9; i++) KIND.push({ cls: 'k-m', n: i + 1, shape: 'square' });
+    for (i = 0; i < 9; i++) KIND.push({ color: '#1a56db', n: i + 1, shape: 'circle' });
+    for (i = 0; i < 9; i++) KIND.push({ color: '#1a7f3c', n: i + 1, shape: 'bar' });
+    for (i = 0; i < 9; i++) KIND.push({ color: '#b5451f', n: i + 1, shape: 'square' });
     // 바람/삼원/꽃/계절은 마작에 익숙한 사람에게 한글보다 한자가 더 바로 와닿는다는
     // 피드백으로 한자 표기로 바꿈(전부 흔한 상용한자라 폰트 문제 없음)
     var winds = [['東', '#d9731a'], ['南', '#c0262d'], ['西', '#1a56db'], ['北', '#6a3fc4']];
-    for (i = 0; i < 4; i++) KIND.push({ cls: 'k-w', label: winds[i][0], bg: winds[i][1] });
-    KIND.push({ cls: 'k-dr', label: '中' });
-    KIND.push({ cls: 'k-dg', label: '發' });
-    KIND.push({ cls: 'k-dw', label: '' }); // 백(白) 드래곤은 전통적으로 빈 타일
+    for (i = 0; i < 4; i++) KIND.push({ color: '#fff', label: winds[i][0], bg: winds[i][1] });
+    KIND.push({ color: '#fff', label: '中', bg: '#e5484d' });
+    KIND.push({ color: '#fff', label: '發', bg: '#1a7f3c' });
+    KIND.push({ color: '#333', label: '', bg: '#fbf8ee' }); // 백(白) 드래곤은 전통적으로 빈 타일
     var flowers = ['梅', '蘭', '菊', '竹'];
-    for (i = 0; i < 4; i++) KIND.push({ cls: 'k-f', label: flowers[i] }); // 34-37: 꽃(서로 아무거나 매칭)
+    for (i = 0; i < 4; i++) KIND.push({ color: '#8a2a55', label: flowers[i], bg: '#ffd6e8' }); // 34-37: 꽃(서로 아무거나 매칭)
     var seasons = ['春', '夏', '秋', '冬'];
-    for (i = 0; i < 4; i++) KIND.push({ cls: 'k-s', label: seasons[i] }); // 38-41: 계절(서로 아무거나 매칭)
+    for (i = 0; i < 4; i++) KIND.push({ color: '#7a5a00', label: seasons[i], bg: '#fff3b0' }); // 38-41: 계절(서로 아무거나 매칭)
   })();
   function kindsMatch(a, b) {
     if (a === b) return true;
@@ -165,18 +138,23 @@
   }
 
   // ---- 게임 상태 ----
+  // DOM 타일(div 144개 + 점 패턴 <span> 수백 개)을 쓰지 않고 캔버스 하나에
+  // 전부 그린다. "탭마다 보드 전체 재생성"(응답없음) → "보드 전환마다
+  // DOM 재생성"(또 응답없음) → 그다음엔 터치가 엉뚱한(항상 가운데) 타일을
+  // 집는 버그까지, DOM 엘리먼트를 많이 만들고 재사용하는 접근을 두 번
+  // 고쳐도 iPad 2에서 계속 문제가 났다(사용자 실기 리포트). 그림판
+  // (draw.html)의 "되돌리기"가 매번 전체를 다시 그려도 전혀 안 느렸던 것과
+  // 같은 원리 — 레이아웃/합성 비용이 드는 DOM 노드를 아예 없애고, 캔버스에
+  // "없어진 타일만 건너뛰고 처음부터 다시 그리는" 방식으로 바꾸면(사용자
+  // 아이디어) DOM 노드 수가 항상 캔버스 1개뿐이라 보드를 몇 번을 바꿔도
+  // 쌓일 게 없다. 탭 판정도 캔버스 하나에 리스너 하나만 달고 좌표로 어느
+  // 타일인지 계산한다(엘리먼트 144개에 onclick을 따로 묶지 않음 — 터치
+  // 오작동의 원인도 이 쪽이었을 가능성이 높아 아예 없앰).
   var stones = [], curBoard = 0, selIdx = -1, matches = 0, elapsed = 0, timer = null, best = 0;
-  // 보드를 바꿀 때마다(newGame) 타일 DOM을 통째로 버리고 새로 만들면, 이전
-  // 보드의 ~700개 노드가 아직 GC되기 전에 다음 보드의 ~700개가 또 생겨서
-  // iPad 2에서 보드를 몇 번만 연달아 바꿔도 응답없음/새로고침이 나는 문제가
-  // 있었다(사용자 실기 리포트: Turtle→Kitty→Monkey 식으로 2~3번 바꾸면 죽음).
-  // 모든 보드가 항상 정확히 144칸이므로(buildPool 참고), 타일 엘리먼트를
-  // 처음 한 번만 만들어 두고(tilePool) 보드를 바꿀 때는 그 엘리먼트들을
-  // 재사용해서 위치/크기/내용만 다시 쓴다 — 새 노드를 아예 안 만드니 보드를
-  // 몇 번을 바꿔도 DOM 노드 수가 늘지 않는다.
-  var tilePool = [];
+  var drawOrder = []; // z(쌓인 순서) 기준 오름차순 — 낮은 것부터 그려야 위 타일이 나중에(위로) 그려짐
   try { best = parseInt(localStorage.getItem('bestMahjong') || '0', 10) || 0; } catch (e) {}
   var geom = { minX: 0, minY: 0, cell: 30, half: 15, zpix: 3 };
+  var cv = $('board'), ctx = cv.getContext('2d');
 
   // "열린 타일" 판정: 바로 위(z+1, x/y ±1 범위)에 타일이 있으면 막힘, 없어도
   // 왼쪽(x-2)·오른쪽(x+2) 둘 다 타일이 있으면 막힘 — 전통 마작 솔리테어의
@@ -219,89 +197,79 @@
     geom.zpix = maxZ > 0 ? (cell * 0.22) / maxZ : 0;
     var bw = (maxX - minX) * geom.half + cell + geom.zpix * maxZ;
     var bh = (maxY - minY) * geom.half + cell + geom.zpix * maxZ;
-    $('board').style.width = bw + 'px';
-    $('board').style.height = bh + 'px';
+    cv.width = Math.round(bw); cv.height = Math.round(bh);
   }
   function tilePixel(s) {
     return { x: (s.x - geom.minX) * geom.half - s.z * geom.zpix, y: (s.y - geom.minY) * geom.half - s.z * geom.zpix };
   }
 
-  // ---- 메모리/속도: 탭마다 보드 전체를 innerHTML로 다시 그리지 않는다 ----
-  // 이전엔 선택 한 번에도 최대 144개 타일(+점 패턴 타일마다 최대 9개씩 붙는
-  // <span> 수백 개)을 통째로 destroy/재생성하고 onclick도 매번 다시 묶었는데,
-  // iPad 2 실기에서 이게 너무 느려서(테두리 표시가 한참 걸림) 메인 스레드가
-  // 오래 막히고, 결국 iOS Safari가 "응답 없음"으로 보고 페이지를 새로고침
-  // 해버리는 문제가 있었다(사용자 실기 리포트). 타일 DOM은 보드 하나당 딱
-  // 한 번만 만들고(buildBoard), 그 뒤로는 바뀐 타일의 class/내용만 건드린다
-  // (그림판 캔버스 복사 크래시와 같은 교훈 — "통째로 다시 만들지 말고 바뀐
-  // 부분만 직접 그린다").
-  function applyClasses(s) {
-    if (!s.el) return;
-    var cls = 'mj ' + KIND[s.v].cls;
-    if (s.blocked) cls += ' blocked';
-    if (s.idx === selIdx) cls += ' sel';
-    if (s.hintOn) cls += ' hint';
-    s.el.className = cls;
+  function roundRect(x, y, w, h, rad) {
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
   }
-  function applyTileContent(s) {
-    if (!s.el) return;
-    var k = KIND[s.v];
-    // 한자(바람/삼원/꽃/계절)는 점 패턴과 달리 글자 자체가 타일 대부분을
-    // 채워야 메인 메뉴 아이콘(🀄)만큼 크고 또렷해 보인다는 피드백으로 키움
-    // (점 패턴 타일은 font-size를 안 써서 이 비율과 무관).
-    s.el.innerHTML = k.shape ? pipHTML(k.n, k.shape) : k.label;
-    s.el.style.fontSize = Math.floor(geom.cell * (k.shape ? 0.34 : 0.62)) + 'px';
-    s.el.style.background = k.bg || '';
-    applyClasses(s);
-  }
-  function removeTileEl(s) {
-    if (s.el) { if (s.el.parentNode) s.el.parentNode.removeChild(s.el); s.el = null; }
-  }
-  function refreshBlockedClasses() {
-    for (var i = 0; i < stones.length; i++) { var s = stones[i]; if (!s.removed) applyClasses(s); }
-  }
-  // tilePool에 엘리먼트가 모자라면(이론상 보드마다 항상 144개라 처음 한 번만
-  // 실행됨) 새로 만들어서 채워 둔다. onclick은 "몇 번째 칸인지(pool 안에서의
-  // 자리)"에 고정해서 묶어두고, 그 자리가 매 보드에서 어떤 타일을 나타낼지는
-  // stones[i]를 통해 매번 새로 연결한다(= 자리(i)와 타일(stones[i])의 대응은
-  // 보드가 바뀌어도 그대로라서 onclick을 다시 묶을 필요가 없다).
-  function ensurePool(n) {
-    while (tilePool.length < n) {
-      var idx = tilePool.length, el = document.createElement('div');
-      el.onclick = function () { tap(idx); };
-      tilePool.push(el);
+  function drawPips(x, y, c, k) {
+    var mask = PIP_MASKS[k.n], dims = PIP_DIMS[k.shape], cellFrac = c / 3;
+    ctx.fillStyle = k.color;
+    for (var i = 0; i < mask.length; i++) {
+      var cx = x + (mask[i][1] + 0.5) * cellFrac, cy = y + (mask[i][0] + 0.5) * cellFrac;
+      var w = dims.w * c, h = dims.h * c;
+      if (k.shape === 'circle') { ctx.beginPath(); ctx.arc(cx, cy, w / 2, 0, 6.2832); ctx.fill(); }
+      else { roundRect(cx - w / 2, cy - h / 2, w, h, Math.min(w, h) * 0.18); ctx.fill(); }
     }
   }
-  // 보드를 바꾸거나(새 게임) 화면 회전·크기가 바뀔 때 호출. tilePool의
-  // 엘리먼트를 재사용해서 위치/크기/내용만 다시 쓰고, 새 DOM 노드는 만들지
-  // 않는다(위 tilePool 설명 참고 — iPad 2 메모리 문제의 핵심 수정).
-  function buildBoard() {
-    ensurePool(stones.length);
-    var board = $('board'), i;
-    for (i = 0; i < stones.length; i++) {
-      var s = stones[i], el = tilePool[i];
-      s.idx = i; s.hintOn = false;
-      if (s.removed) { s.el = null; if (el.parentNode) el.parentNode.removeChild(el); continue; }
-      s.el = el;
-      var p = tilePixel(s);
-      el.style.cssText = 'left:' + p.x + 'px;top:' + p.y + 'px;width:' + geom.cell + 'px;height:' + geom.cell + 'px;z-index:' + (s.z * 1000 + i);
-      applyTileContent(s);
-      if (el.parentNode !== board) board.appendChild(el);
+  function drawTile(s) {
+    var p = tilePixel(s), c = geom.cell, k = KIND[s.v];
+    // 원래 box-shadow(1px/1px, 2px/2px)로 주던 두께감을 어두운 사각형 두 겹을
+    // 살짝 오프셋해서 그려 재현(blur 없는 단색 — shadowBlur는 타일 144개마다
+    // 쓰면 느려질 수 있어 안 씀).
+    ctx.fillStyle = '#a8a07a'; roundRect(p.x + 2, p.y + 2, c, c, 5); ctx.fill();
+    ctx.fillStyle = '#b9b190'; roundRect(p.x + 1, p.y + 1, c, c, 5); ctx.fill();
+    ctx.fillStyle = k.bg || '#fdfdf2';
+    roundRect(p.x, p.y, c, c, 5); ctx.fill();
+    ctx.strokeStyle = '#c9c2a8'; ctx.lineWidth = 1;
+    roundRect(p.x + 0.5, p.y + 0.5, c - 1, c - 1, 5); ctx.stroke();
+    if (k.shape) drawPips(p.x, p.y, c, k);
+    else if (k.label) {
+      // 한자(바람/삼원/꽃/계절)는 점 패턴과 달리 글자 자체가 타일 대부분을
+      // 채워야 메인 메뉴 아이콘(🀄)만큼 크고 또렷해 보인다는 피드백으로 키움.
+      ctx.fillStyle = k.color;
+      ctx.font = 'bold ' + Math.floor(c * 0.62) + 'px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(k.label, p.x + c / 2, p.y + c / 2 + 1);
     }
-    for (i = stones.length; i < tilePool.length; i++) { if (tilePool[i].parentNode) tilePool[i].parentNode.removeChild(tilePool[i]); }
-    updateStats();
+    if (s.blocked) { ctx.fillStyle = 'rgba(20,20,10,.32)'; roundRect(p.x, p.y, c, c, 5); ctx.fill(); }
+    if (s.idx === selIdx || s.hintOn) {
+      ctx.strokeStyle = s.idx === selIdx ? '#2f6fed' : '#ffb23e';
+      ctx.lineWidth = 3;
+      roundRect(p.x + 1.5, p.y + 1.5, c - 3, c - 3, 4); ctx.stroke();
+    }
+  }
+  // 캔버스를 매번 통째로 지우고(없어진 타일은 건너뛰고) 다시 그린다 — DOM이
+  // 전혀 없으니 아무리 자주 불러도(선택/매칭/힌트/보드 전환 전부) 쌓이는
+  // 노드가 없다. 그림판 되돌리기와 같은 원리(사용자 아이디어).
+  function render() {
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    for (var k = 0; k < drawOrder.length; k++) {
+      var s = stones[drawOrder[k]];
+      if (!s.removed) drawTile(s);
+    }
   }
 
   function sparkPos(s) {
     var p = tilePixel(s);
-    if (window.VFX) VFX.burst($('board'), p.x + geom.cell / 2, p.y + geom.cell / 2, { count: 14, speed: 2.2, colors: ['#ffd166', '#7ee787', '#5ec9f0'] });
+    if (window.VFX) VFX.burst(cv, p.x + geom.cell / 2, p.y + geom.cell / 2, { count: 14, speed: 2.2, colors: ['#ffd166', '#7ee787', '#5ec9f0'] });
   }
   function celebrate() {
-    var r = $('board').getBoundingClientRect();
+    var r = cv.getBoundingClientRect();
     for (var n = 0; n < 8; n++) {
       (function (n) {
         setTimeout(function () {
-          if (window.VFX) VFX.burst($('board'), Math.random() * r.width, Math.random() * r.height, { count: 14, speed: 2.6, colors: ['#ffd166', '#7ee787', '#5ec9f0', '#f783ac'] });
+          if (window.VFX) VFX.burst(cv, Math.random() * r.width, Math.random() * r.height, { count: 14, speed: 2.6, colors: ['#ffd166', '#7ee787', '#5ec9f0', '#f783ac'] });
         }, n * 90);
       })(n);
     }
@@ -355,28 +323,65 @@
   function tap(i) {
     var s = stones[i];
     if (!s || s.removed) return;
-    if (s.blocked) { SFX.play('mismatch'); if (s.el && window.VFX) VFX.shake(s.el); return; }
-    if (selIdx === i) { selIdx = -1; SFX.play('click'); applyClasses(s); return; }
-    if (selIdx < 0) { selIdx = i; SFX.play('click'); applyClasses(s); return; }
+    if (s.blocked) { SFX.play('mismatch'); if (window.VFX) VFX.shake(cv); return; }
+    if (selIdx === i) { selIdx = -1; SFX.play('click'); render(); return; }
+    if (selIdx < 0) { selIdx = i; SFX.play('click'); render(); return; }
     var a = stones[selIdx];
     if (kindsMatch(a.v, s.v)) {
       sparkPos(a); sparkPos(s);
       a.removed = true; s.removed = true;
       matches++; selIdx = -1;
       SFX.play('match');
-      removeTileEl(a); removeTileEl(s);
       computeBlocked();
-      refreshBlockedClasses();
+      render();
       updateStats();
       checkEnd();
     } else {
       SFX.play('mismatch');
-      if (a.el && window.VFX) VFX.shake(a.el);
-      if (s.el && window.VFX) VFX.shake(s.el);
+      if (window.VFX) VFX.shake(cv);
       selIdx = i; // 바로 새 선택으로 이어서 다시 시도하기 쉽게
-      applyClasses(a); applyClasses(s);
+      render();
     }
   }
+
+  function canvasPos(clientX, clientY) {
+    var r = cv.getBoundingClientRect();
+    return { x: (clientX - r.left) * (cv.width / r.width), y: (clientY - r.top) * (cv.height / r.height) };
+  }
+  // drawOrder 역순(=화면에서 위에 보이는, z가 높은 타일부터)으로 검사해서
+  // 겹친 타일 중 실제로 눈에 보이는 맨 위 타일을 집는다.
+  function hitTest(x, y) {
+    for (var k = drawOrder.length - 1; k >= 0; k--) {
+      var i = drawOrder[k], s = stones[i];
+      if (s.removed) continue;
+      var p = tilePixel(s), c = geom.cell;
+      if (x >= p.x && x <= p.x + c && y >= p.y && y <= p.y + c) return i;
+    }
+    return -1;
+  }
+  // #boardWrap은 보드가 화면보다 크면 스크롤도 할 수 있어야 하므로(overflow:auto)
+  // touchstart/touchmove는 막지 않고, touchend에서만 "시작 지점에서 많이 안
+  // 움직였을 때만 탭으로 처리"해서 스크롤 동작과 탭을 구분한다.
+  var touchStart = null;
+  cv.addEventListener('touchstart', function (e) {
+    var t = e.touches[0]; touchStart = { x: t.clientX, y: t.clientY };
+  }, false);
+  cv.addEventListener('touchend', function (e) {
+    var t = e.changedTouches[0], moved = false;
+    if (touchStart) {
+      var dx = t.clientX - touchStart.x, dy = t.clientY - touchStart.y;
+      moved = (dx * dx + dy * dy) > 100; // 10px 넘게 움직이면 스크롤로 보고 탭 무시
+    }
+    touchStart = null;
+    if (moved) return;
+    e.preventDefault();
+    var pos = canvasPos(t.clientX, t.clientY), i = hitTest(pos.x, pos.y);
+    if (i >= 0) tap(i);
+  }, false);
+  cv.addEventListener('mouseup', function (e) {
+    var pos = canvasPos(e.clientX, e.clientY), i = hitTest(pos.x, pos.y);
+    if (i >= 0) tap(i);
+  }, false);
 
   function newGame(idx) {
     curBoard = idx;
@@ -384,13 +389,17 @@
     var pool = shuffle(buildPool());
     stones = [];
     for (var i = 0; i < places.length; i++) {
-      stones.push({ z: places[i][0], x: places[i][1], y: places[i][2], v: pool[i], removed: false, blocked: false, el: null, idx: i, hintOn: false });
+      stones.push({ z: places[i][0], x: places[i][1], y: places[i][2], v: pool[i], removed: false, blocked: false, idx: i, hintOn: false });
     }
+    drawOrder = [];
+    for (i = 0; i < stones.length; i++) drawOrder.push(i);
+    drawOrder.sort(function (ia, ib) { return (stones[ia].z * 1000 + ia) - (stones[ib].z * 1000 + ib); });
     selIdx = -1; matches = 0; elapsed = 0;
     setMsg(''); $('msg').style.color = '#c33';
     computeBlocked();
     computeGeom();
-    buildBoard();
+    render();
+    updateStats();
     startTimer();
   }
 
@@ -400,8 +409,8 @@
     SFX.play('hint');
     var s1 = stones[pair[0]], s2 = stones[pair[1]];
     s1.hintOn = true; s2.hintOn = true;
-    applyClasses(s1); applyClasses(s2);
-    setTimeout(function () { s1.hintOn = false; s2.hintOn = false; applyClasses(s1); applyClasses(s2); }, 900);
+    render();
+    setTimeout(function () { s1.hintOn = false; s2.hintOn = false; render(); }, 900);
   };
   $('shuffleBtn').onclick = function () {
     var remainIdx = [], i;
@@ -413,13 +422,13 @@
     selIdx = -1;
     computeBlocked();
     SFX.play('shuffle');
-    for (i = 0; i < remainIdx.length; i++) applyTileContent(stones[remainIdx[i]]);
+    render();
     checkEnd();
   };
   $('newBtn').onclick = function () { newGame(curBoard); };
   $('boardsel').onchange = function () { newGame(parseInt(this.value, 10)); };
-  window.addEventListener('resize', function () { computeGeom(); buildBoard(); }, false);
-  window.addEventListener('orientationchange', function () { computeGeom(); buildBoard(); }, false);
+  window.addEventListener('resize', function () { computeGeom(); render(); }, false);
+  window.addEventListener('orientationchange', function () { computeGeom(); render(); }, false);
 
   loadBoards(function () {
     buildSelect();
