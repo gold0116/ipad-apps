@@ -309,6 +309,18 @@
   function drawPlatform(p) {
     var sy = p.y - camY;
     if (sy < -24 || sy > H + 24) return;
+    if (p.type === 'cloud' && !p.cloudSolid) {
+      // 안 보이는 동안에도 "곧 다시 여기 생겨요" 힌트로 희미한 점선 테두리만 남김
+      // (사용자 피드백: 아무 표시 없이 사라지면 어디 밟을 수 있는지 미리 가늠이 안 됨)
+      ctx.fillStyle = '#ffffff';
+      var gap = 7, xx;
+      for (xx = p.x - p.w / 2 + 2; xx <= p.x + p.w / 2 - 2; xx += gap) {
+        ctx.globalAlpha = 0.32; ctx.beginPath(); ctx.arc(xx, sy, 1.6, 0, 6.2832); ctx.fill();
+        ctx.beginPath(); ctx.arc(xx, sy + p.h, 1.6, 0, 6.2832); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      return;
+    }
     var alpha = p.broken ? Math.max(0, p.breakT) : (p.type === 'cloud' ? clamp(p.cloudAlpha, 0, 1) : 1);
     ctx.globalAlpha = alpha;
     roundRect(p.x - p.w / 2, sy, p.w, p.h, 4); ctx.fillStyle = PLAT_COLOR[p.type] || PLAT_COLOR.fixed; ctx.fill();
