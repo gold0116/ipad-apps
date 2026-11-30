@@ -93,14 +93,16 @@
     for (i = 0; i < 9; i++) KIND.push({ cls: 'k-c', n: i + 1, shape: 'circle' });
     for (i = 0; i < 9; i++) KIND.push({ cls: 'k-b', n: i + 1, shape: 'bar' });
     for (i = 0; i < 9; i++) KIND.push({ cls: 'k-m', n: i + 1, shape: 'square' });
-    var winds = [['동', '#d9731a'], ['남', '#c0262d'], ['서', '#1a56db'], ['북', '#6a3fc4']];
+    // 바람/삼원/꽃/계절은 마작에 익숙한 사람에게 한글보다 한자가 더 바로 와닿는다는
+    // 피드백으로 한자 표기로 바꿈(전부 흔한 상용한자라 폰트 문제 없음)
+    var winds = [['東', '#d9731a'], ['南', '#c0262d'], ['西', '#1a56db'], ['北', '#6a3fc4']];
     for (i = 0; i < 4; i++) KIND.push({ cls: 'k-w', label: winds[i][0], bg: winds[i][1] });
-    KIND.push({ cls: 'k-dr', label: '중' });
-    KIND.push({ cls: 'k-dg', label: '발' });
+    KIND.push({ cls: 'k-dr', label: '中' });
+    KIND.push({ cls: 'k-dg', label: '發' });
     KIND.push({ cls: 'k-dw', label: '' }); // 백(白) 드래곤은 전통적으로 빈 타일
-    var flowers = ['매', '란', '국', '죽'];
+    var flowers = ['梅', '蘭', '菊', '竹'];
     for (i = 0; i < 4; i++) KIND.push({ cls: 'k-f', label: flowers[i] }); // 34-37: 꽃(서로 아무거나 매칭)
-    var seasons = ['봄', '여름', '가을', '겨울'];
+    var seasons = ['春', '夏', '秋', '冬'];
     for (i = 0; i < 4; i++) KIND.push({ cls: 'k-s', label: seasons[i] }); // 38-41: 계절(서로 아무거나 매칭)
   })();
   function kindsMatch(a, b) {
