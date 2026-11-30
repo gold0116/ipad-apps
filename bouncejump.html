@@ -226,7 +226,7 @@
       }
     }
 
-    if (!flyT && player.vy > 0) {
+    if (flyT <= 0 && player.vy > 0) {
       for (var i = 0; i < platforms.length; i++) {
         var p = platforms[i];
         if (p.broken) continue;
