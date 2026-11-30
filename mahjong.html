@@ -166,6 +166,15 @@
 
   // ---- 게임 상태 ----
   var stones = [], curBoard = 0, selIdx = -1, matches = 0, elapsed = 0, timer = null, best = 0;
+  // 보드를 바꿀 때마다(newGame) 타일 DOM을 통째로 버리고 새로 만들면, 이전
+  // 보드의 ~700개 노드가 아직 GC되기 전에 다음 보드의 ~700개가 또 생겨서
+  // iPad 2에서 보드를 몇 번만 연달아 바꿔도 응답없음/새로고침이 나는 문제가
+  // 있었다(사용자 실기 리포트: Turtle→Kitty→Monkey 식으로 2~3번 바꾸면 죽음).
+  // 모든 보드가 항상 정확히 144칸이므로(buildPool 참고), 타일 엘리먼트를
+  // 처음 한 번만 만들어 두고(tilePool) 보드를 바꿀 때는 그 엘리먼트들을
+  // 재사용해서 위치/크기/내용만 다시 쓴다 — 새 노드를 아예 안 만드니 보드를
+  // 몇 번을 바꿔도 DOM 노드 수가 늘지 않는다.
+  var tilePool = [];
   try { best = parseInt(localStorage.getItem('bestMahjong') || '0', 10) || 0; } catch (e) {}
   var geom = { minX: 0, minY: 0, cell: 30, half: 15, zpix: 3 };
 
@@ -251,21 +260,35 @@
   function refreshBlockedClasses() {
     for (var i = 0; i < stones.length; i++) { var s = stones[i]; if (!s.removed) applyClasses(s); }
   }
-  // 보드를 통째로 (다시) 만드는 건 새 게임 시작/화면 회전·크기 변경 때만 한다.
-  function buildBoard() {
-    var board = $('board'), frag = document.createDocumentFragment(), i;
-    board.innerHTML = '';
-    for (i = 0; i < stones.length; i++) {
-      var s = stones[i]; s.idx = i; s.el = null; s.hintOn = false;
-      if (s.removed) continue;
-      var p = tilePixel(s), el = document.createElement('div');
-      el.style.cssText = 'left:' + p.x + 'px;top:' + p.y + 'px;width:' + geom.cell + 'px;height:' + geom.cell + 'px;z-index:' + (s.z * 1000 + i);
-      s.el = el;
-      applyTileContent(s);
-      (function (idx) { el.onclick = function () { tap(idx); }; })(i);
-      frag.appendChild(el);
+  // tilePool에 엘리먼트가 모자라면(이론상 보드마다 항상 144개라 처음 한 번만
+  // 실행됨) 새로 만들어서 채워 둔다. onclick은 "몇 번째 칸인지(pool 안에서의
+  // 자리)"에 고정해서 묶어두고, 그 자리가 매 보드에서 어떤 타일을 나타낼지는
+  // stones[i]를 통해 매번 새로 연결한다(= 자리(i)와 타일(stones[i])의 대응은
+  // 보드가 바뀌어도 그대로라서 onclick을 다시 묶을 필요가 없다).
+  function ensurePool(n) {
+    while (tilePool.length < n) {
+      var idx = tilePool.length, el = document.createElement('div');
+      el.onclick = function () { tap(idx); };
+      tilePool.push(el);
     }
-    board.appendChild(frag);
+  }
+  // 보드를 바꾸거나(새 게임) 화면 회전·크기가 바뀔 때 호출. tilePool의
+  // 엘리먼트를 재사용해서 위치/크기/내용만 다시 쓰고, 새 DOM 노드는 만들지
+  // 않는다(위 tilePool 설명 참고 — iPad 2 메모리 문제의 핵심 수정).
+  function buildBoard() {
+    ensurePool(stones.length);
+    var board = $('board'), i;
+    for (i = 0; i < stones.length; i++) {
+      var s = stones[i], el = tilePool[i];
+      s.idx = i; s.hintOn = false;
+      if (s.removed) { s.el = null; if (el.parentNode) el.parentNode.removeChild(el); continue; }
+      s.el = el;
+      var p = tilePixel(s);
+      el.style.cssText = 'left:' + p.x + 'px;top:' + p.y + 'px;width:' + geom.cell + 'px;height:' + geom.cell + 'px;z-index:' + (s.z * 1000 + i);
+      applyTileContent(s);
+      if (el.parentNode !== board) board.appendChild(el);
+    }
+    for (i = stones.length; i < tilePool.length; i++) { if (tilePool[i].parentNode) tilePool[i].parentNode.removeChild(tilePool[i]); }
     updateStats();
   }
 
