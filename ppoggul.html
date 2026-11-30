@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="ko" manifest="app.appcache">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>뽀글뽀글</title>
+<link rel="stylesheet" href="style.css?v=16">
+<style>
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  canvas { display: block; margin: 0 auto; background: #0e2440; border-radius: 8px; }
+  #msg { text-align: center; font-size: 15px; font-weight: bold; color: #e5484d; min-height: 40px; margin-top: 6px; padding: 0 8px; }
+  .pad { text-align: center; margin-top: 4px; }
+  .padctl { text-align: center; margin-top: 10px; display: -webkit-flex; display: flex; -webkit-justify-content: center; justify-content: center; -webkit-align-items: center; align-items: center; }
+  .padctl .grp { display: -webkit-flex; display: flex; margin: 0 14px; }
+  .padctl button { width: 64px; height: 52px; font-size: 20px; }
+  .padctl button.act { width: 74px; font-size: 15px; }
+</style>
+</head>
+<body>
+<div class="top"><a href="index.html">‹ 홈</a> 뽀글뽀글</div>
+<div class="wrap">
+  <canvas id="cv" width="300" height="460"></canvas>
+  <div id="msg">◀▶로 이동, 점프로 발판을 오르고, 거품으로 적을 가둔 뒤 뛰어들어 터뜨리세요!<br>천장까지 떠오르기 전에 터뜨려야 해요 — 너무 늦으면 적이 더 빠르게 풀려나요.</div>
+  <div class="padctl">
+    <span class="grp"><button class="btn gray" id="btnL">◀</button><button class="btn gray" id="btnR">▶</button></span>
+    <span class="grp"><button class="btn act" id="btnJump">점프</button><button class="btn act" id="btnShoot">거품</button></span>
+  </div>
+  <div class="pad"><button class="btn" id="go">시작하기</button></div>
+</div>
+<script src="sound.js?v=51"></script>
+<script src="touchfx.js?v=3"></script>
+<script>
+(function () {
+  function $(i) { return document.getElementById(i); }
+  function now() { return Date.now ? Date.now() : new Date().getTime(); }
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+  var cv = $('cv'), ctx = cv.getContext('2d');
+  var tfx = TouchFX.attach(cv);
+  var W = 300, H = 460;
+
+  function layout() {
+    var w = Math.min(window.innerWidth - 24, (window.innerHeight - 230) * (W / H), 420);
+    if (w < 220) w = 220;
+    cv.style.width = w + 'px'; cv.style.height = (w * H / W) + 'px';
+  }
+  window.addEventListener('resize', layout, false);
+  window.addEventListener('orientationchange', layout, false);
+  layout();
+
+  // ---- 시각 효과: vfx.js(별도 rAF 루프) 대신 이 게임 자신의 루프 안에서 직접 그림
+  // (CLAUDE.md 치명적 규칙 4번 — breakout.html/bouncejump.html과 같은 이유)
+  var particles = [], shakeT = 0, flashT = 0;
+  function burst(cx, cy, colors, count) {
+    for (var i = 0; i < (count || 10); i++) {
+      var a = Math.random() * Math.PI * 2, sp = 0.8 + Math.random() * 1.8;
+      particles.push({ x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, r: 1.4 + Math.random() * 1.7, c: colors[i % colors.length] });
+    }
+  }
+  function stepFx() {
+    for (var i = particles.length - 1; i >= 0; i--) {
+      var p = particles[i];
+      p.x += p.vx; p.y += p.vy; p.vx *= 0.94; p.vy *= 0.94; p.life -= 0.035;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+    if (shakeT > 0) shakeT = Math.max(0, shakeT - 0.08);
+    if (flashT > 0) flashT = Math.max(0, flashT - 0.06);
+  }
+
+  // ---- 격자/물리 상수 ----
+  // 한 번 점프로 딱 한 층(ROW_GAP)만큼만 오를 수 있게(최대 점프 높이가 ROW_GAP보다
+  // 넉넉하되 2층을 한번에 뛰어넘지는 못하게) GRAVITY/JUMP_VY를 맞췄다.
+  var COLS = 10, CELL_W = W / COLS, ROWS = 6, TOP_Y = 40, ROW_GAP = 65;
+  var GROUND_Y = TOP_Y + ROWS * ROW_GAP;
+  var GRAVITY = 0.0016, JUMP_VY = -0.56, MAX_VX = 0.13;
+  var PLAYER_R = 11, ENEMY_R = 10;
+  var BUBBLE_SPEED = 0.17, MAX_SHOOT_DIST = 120, FLOAT_SPEED = -0.055, CEILING_Y = 24;
+  var FLOAT_WAIT_MS = 4500, SHOOT_COOLDOWN_MS = 300, MAX_BUBBLES = 4;
+  var ENEMY_SPEED = 0.045, ANGRY_MULT = 1.7, IFRAME_MS = 900, CHAIN_R = 50;
+  var FRUIT_LIFE_MS = 6000;
+  var ENEMY_SCORE = 100, EMPTY_POP_SCORE = 10, FRUIT_SCORE = 200, LEVEL_BONUS = 300;
+
+  var best = 0;
+  try { best = parseInt(localStorage.getItem('bestPpoggul') || '0', 10) || 0; } catch (e) {}
+
+  // ---- 조작 ----
+  var leftHeld = false, rightHeld = false;
+  function bindHold(btn, onDown, onUp) {
+    btn.addEventListener('touchstart', function (e) { e.preventDefault(); onDown(); }, false);
+    btn.addEventListener('touchend', function (e) { e.preventDefault(); onUp(); }, false);
+    btn.addEventListener('touchcancel', function (e) { e.preventDefault(); onUp(); }, false);
+    btn.addEventListener('mousedown', function (e) { e.preventDefault(); onDown(); }, false);
+    btn.addEventListener('mouseup', function (e) { e.preventDefault(); onUp(); }, false);
+    btn.addEventListener('mouseleave', function () { onUp(); }, false);
+  }
+  function bindPress(btn, onPress) {
+    btn.addEventListener('touchstart', function (e) { e.preventDefault(); onPress(); }, false);
+    btn.addEventListener('mousedown', function (e) { e.preventDefault(); onPress(); }, false);
+  }
+  bindHold($('btnL'), function () { leftHeld = true; }, function () { leftHeld = false; });
+  bindHold($('btnR'), function () { rightHeld = true; }, function () { rightHeld = false; });
+  bindPress($('btnJump'), function () { doJump(); });
+  bindPress($('btnShoot'), function () { doShoot(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.keyCode === 37) leftHeld = true;
+    else if (e.keyCode === 39) rightHeld = true;
+    else if (e.keyCode === 38 || e.keyCode === 32) { doJump(); e.preventDefault(); return; }
+    else if (e.keyCode === 88 || e.keyCode === 13) { doShoot(); e.preventDefault(); return; }
+    else return;
+    e.preventDefault();
+  }, false);
+  document.addEventListener('keyup', function (e) {
+    if (e.keyCode === 37) leftHeld = false; else if (e.keyCode === 39) rightHeld = false;
+  }, false);
+
+  // ---- 레벨 생성 ----
+  // 레벨마다 고정된(재현 가능한) 간단한 선형congruential 난수로 발판 격자를
+  // 만든다 — 손으로 수십 개를 그리는 대신, "줄마다 최소 4칸 이상은 발판이
+  // 있어야 한다"는 규칙만 지키면 아래에서 바로 점프로 한 칸씩 오를 수 있음을
+  // (ROW_GAP < 최대 점프 높이) 이용해 항상 깰 수 있는 레벨이 나오게 보장한다.
+  function seededRandom(seed) {
+    var s = seed % 2147483647; if (s <= 0) s += 2147483646;
+    return function () { s = s * 16807 % 2147483647; return (s - 1) / 2147483646; };
+  }
+  function buildLevel(levelIdx) {
+    var rnd = seededRandom(1000 + levelIdx * 97 + 13);
+    var platforms = [{ x: 0, y: GROUND_Y, w: W, h: 10, ground: true }];
+    var r, c;
+    for (r = 0; r < ROWS; r++) {
+      var y = TOP_Y + r * ROW_GAP, cells = [], filled = 0;
+      for (c = 0; c < COLS; c++) { var f = rnd() < 0.58; cells.push(f); if (f) filled++; }
+      while (filled < 4) { var c2 = Math.floor(rnd() * COLS); if (!cells[c2]) { cells[c2] = true; filled++; } }
+      c = 0;
+      while (c < COLS) {
+        if (cells[c]) { var c0 = c; while (c < COLS && cells[c]) c++; platforms.push({ x: c0 * CELL_W, y: y, w: (c - c0) * CELL_W, h: 10 }); }
+        else c++;
+      }
+    }
+    var enemyCount = Math.min(2 + Math.floor(levelIdx / 1.5), 8);
+    var enemies = [];
+    for (var i = 0; i < enemyCount; i++) {
+      var p = platforms[1 + Math.floor(rnd() * (platforms.length - 1))];
+      var ex = p.x + 10 + rnd() * Math.max(1, p.w - 20);
+      enemies.push({ x: ex, y: p.y - ENEMY_R, vx: 0, vy: 0, dir: rnd() < 0.5 ? -1 : 1, r: ENEMY_R, state: 'walk', angry: false, grounded: true });
+    }
+    return { platforms: platforms, enemies: enemies };
+  }
+
+  // ---- 공용 물리: 중력 + 발판(위에서만 밟히는 일방통행) + 좌우 화면 래핑 ----
+  // (bouncejump.html에서 실기 확인된 "떨어지는 중(vy>0)에만 발판 충돌 검사"
+  // 패턴을 그대로 재사용 — 아래에서 뛰어오를 때는 발판을 그냥 통과한다.)
+  function stepBody(e, dt, platforms) {
+    var prevY = e.y;
+    e.vy += GRAVITY * dt;
+    e.x += e.vx * dt;
+    e.y += e.vy * dt;
+    if (e.x < -e.r) e.x = W + e.r;
+    if (e.x > W + e.r) e.x = -e.r;
+    e.grounded = false;
+    if (e.vy > 0) {
+      for (var i = 0; i < platforms.length; i++) {
+        var p = platforms[i];
+        if (prevY + e.r <= p.y && e.y + e.r >= p.y && e.x + e.r > p.x && e.x - e.r < p.x + p.w) {
+          e.y = p.y - e.r; e.vy = 0; e.grounded = true; break;
+        }
+      }
+    }
+  }
+  function supportOf(e, platforms) {
+    for (var i = 0; i < platforms.length; i++) {
+      var p = platforms[i];
+      if (Math.abs((e.y + e.r) - p.y) < 2.5 && e.x + e.r > p.x + 1 && e.x - e.r < p.x + p.w - 1) return p;
+    }
+    return null;
+  }
+
+  // ---- 게임 상태 ----
+  var player, platforms, enemies, bubbles, fruits, levelIdx, score, lives, state = 'idle';
+  var shootCdT = 0, mouthT = 0, iframeT = 0;
+
+  function resetPlayer() {
+    player = { x: W / 2, y: GROUND_Y - PLAYER_R, vx: 0, vy: 0, r: PLAYER_R, dir: 1, grounded: true };
+  }
+  function loadLevel(idx) {
+    var lv = buildLevel(idx);
+    platforms = lv.platforms; enemies = lv.enemies;
+    bubbles = []; fruits = []; resetPlayer();
+  }
+  function newGame() {
+    levelIdx = 0; score = 0; lives = 3; state = 'run';
+    loadLevel(levelIdx);
+    $('msg').textContent = '레벨 ' + (levelIdx + 1) + ' · 적 ' + enemies.length + '마리를 모두 가둬서 터뜨리세요';
+    $('go').textContent = '다시 시작';
+    SFX.play('start'); SFX.musicStartIfNotOff(true);
+  }
+  function saveBest() {
+    if (score > best) { best = score; try { localStorage.setItem('bestPpoggul', best); } catch (e) {} }
+  }
+  function over() {
+    state = 'over'; saveBest();
+    SFX.musicStop(true); SFX.play('over');
+    shakeT = 1; flashT = 1;
+    $('msg').innerHTML = '게임 오버! 점수 ' + score + ' (최고 ' + best + ')';
+  }
+  function onHit() {
+    lives--; iframeT = IFRAME_MS; shakeT = 1;
+    SFX.musicStop(true); SFX.play('hit');
+    burst(player.x, player.y, ['#ff6b6b', '#fff'], 10);
+    if (lives <= 0) { over(); return; }
+    resetPlayer();
+    $('msg').textContent = '목숨 하나 잃음! 남은 목숨 ' + lives;
+    SFX.musicStartIfNotOff(true);
+  }
+  function celebrate() {
+    for (var n = 0; n < 5; n++) {
+      (function (n) {
+        setTimeout(function () { burst(Math.random() * W, 60 + Math.random() * 200, ['#ffd166', '#7ee787', '#5ec9f0', '#f783ac'], 12); }, n * 90);
+      })(n);
+    }
+  }
+  function onLevelClear() {
+    score += LEVEL_BONUS;
+    SFX.play('line'); SFX.play('win');
+    celebrate();
+    levelIdx++;
+    loadLevel(levelIdx);
+    $('msg').textContent = '레벨 ' + (levelIdx + 1) + '! 적 ' + enemies.length + '마리를 모두 가둬서 터뜨리세요';
+  }
+
+  $('go').onclick = newGame;
+
+  function doJump() {
+    if (state !== 'run') { newGame(); return; }
+    if (player.grounded) { player.vy = JUMP_VY; player.grounded = false; SFX.play('jump'); }
+  }
+  function doShoot() {
+    if (state !== 'run') { newGame(); return; }
+    if (shootCdT > 0) return;
+    var active = 0, i;
+    for (i = 0; i < bubbles.length; i++) if (!bubbles[i].popped) active++;
+    if (active >= MAX_BUBBLES) return;
+    shootCdT = SHOOT_COOLDOWN_MS; mouthT = 160;
+    bubbles.push({
+      x: player.x + player.dir * (player.r + 6), y: player.y - 2, dir: player.dir,
+      state: 'shoot', vx: player.dir * BUBBLE_SPEED, vy: 0, dist: 0, enemy: null,
+      floatWaitT: FLOAT_WAIT_MS, r: 13, popped: false
+    });
+    SFX.play('shoot');
+  }
+
+  function circleHit(ax, ay, ar, bx, by, br) {
+    var dx = ax - bx, dy = ay - by, rr = ar + br;
+    return dx * dx + dy * dy < rr * rr;
+  }
+
+  function doPopEffects(b, combo) {
+    var colors = b.enemy ? ['#ffd166', '#ff8fa3', '#fff'] : ['#bfe9ff', '#fff'];
+    burst(b.x, b.y, colors, b.enemy ? 14 : 8);
+    if (b.enemy) {
+      SFX.play(combo > 1 ? 'coin' : 'pop');
+      score += ENEMY_SCORE * combo;
+      fruits.push({ x: b.x, y: b.y, vy: 0, t: FRUIT_LIFE_MS, kind: Math.floor(Math.random() * 3) });
+      var ei = enemies.indexOf(b.enemy);
+      if (ei >= 0) enemies.splice(ei, 1);
+    } else {
+      SFX.play('pop'); score += EMPTY_POP_SCORE * combo;
+    }
+  }
+  function popChain(start) {
+    var queue = [start], combo = 0, i;
+    while (queue.length) {
+      var b = queue.shift();
+      if (b.popped) continue;
+      b.popped = true; combo++;
+      doPopEffects(b, combo);
+      for (i = bubbles.length - 1; i >= 0; i--) {
+        var o = bubbles[i];
+        if (o !== b && o.state === 'float' && !o.popped) {
+          var dx = o.x - b.x, dy = o.y - b.y;
+          if (dx * dx + dy * dy < CHAIN_R * CHAIN_R) queue.push(o);
+        }
+      }
+    }
+    for (i = bubbles.length - 1; i >= 0; i--) if (bubbles[i].popped) bubbles.splice(i, 1);
+  }
+
+  function stepBubbles(dt) {
+    // popChain()이 중간에 bubbles 배열을 splice할 수 있어서(연쇄 팡 터뜨림),
+    // 보통의 for 루프 인덱스는 그 사이 배열이 줄어들면 범위를 벗어날 수 있다.
+    // i를 매번 배열 길이에 맞춰 다시 자르고, b가 없으면(이미 지워졌으면) 건너뜀.
+    for (var i = bubbles.length - 1; i >= 0; i--) {
+      if (i > bubbles.length - 1) i = bubbles.length - 1;
+      var b = bubbles[i];
+      if (!b) continue;
+      if (b.state === 'shoot') {
+        b.x += b.vx * dt; b.dist += Math.abs(b.vx * dt);
+        var hitEnemy = null;
+        for (var j = 0; j < enemies.length; j++) {
+          var en = enemies[j];
+          if (en.state === 'walk' && circleHit(b.x, b.y, b.r, en.x, en.y, en.r)) { hitEnemy = en; break; }
+        }
+        if (hitEnemy) {
+          hitEnemy.state = 'captured'; b.enemy = hitEnemy; b.state = 'float'; b.vy = FLOAT_SPEED;
+          SFX.play('item');
+        } else if (b.dist >= MAX_SHOOT_DIST || b.x - b.r <= 0 || b.x + b.r >= W) {
+          b.x = clamp(b.x, b.r, W - b.r);
+          b.state = 'float'; b.vy = FLOAT_SPEED;
+        }
+        continue;
+      }
+      // float
+      b.vx *= 0.9; b.x += b.vx * dt; b.y += b.vy * dt;
+      if (b.y <= CEILING_Y) { b.y = CEILING_Y; b.vy = 0; } else { b.vy = FLOAT_SPEED; }
+      b.floatWaitT -= dt;
+      if (circleHit(player.x, player.y, player.r, b.x, b.y, b.r)) { popChain(b); continue; }
+      if (b.floatWaitT <= 0) {
+        if (b.enemy) {
+          b.enemy.state = 'walk'; b.enemy.angry = true; b.enemy.x = b.x; b.enemy.y = b.y - b.enemy.r;
+          b.enemy.vy = 0; SFX.play('rotate');
+        }
+        bubbles.splice(i, 1);
+      }
+    }
+  }
+
+  function stepEnemies(dt) {
+    for (var i = 0; i < enemies.length; i++) {
+      var en = enemies[i];
+      if (en.state !== 'walk') continue;
+      var mult = en.angry ? ANGRY_MULT : 1;
+      if (en.grounded) {
+        var sp = supportOf(en, platforms);
+        if (sp) {
+          var nx = en.x + en.dir * ENEMY_SPEED * mult * dt;
+          if (nx - en.r < sp.x || nx + en.r > sp.x + sp.w) {
+            if (Math.random() < 0.72) en.dir = -en.dir;
+          }
+        }
+      }
+      en.vx = en.dir * ENEMY_SPEED * mult;
+      stepBody(en, dt, platforms);
+      if (iframeT <= 0 && circleHit(player.x, player.y, player.r, en.x, en.y, en.r)) onHit();
+    }
+  }
+  function stepFruits(dt) {
+    for (var i = fruits.length - 1; i >= 0; i--) {
+      var f = fruits[i];
+      if (f.y < GROUND_Y - 8) { f.vy += GRAVITY * dt * 0.6; f.y += f.vy * dt; if (f.y > GROUND_Y - 8) { f.y = GROUND_Y - 8; f.vy = 0; } }
+      f.t -= dt;
+      if (f.t <= 0) { fruits.splice(i, 1); continue; }
+      if (circleHit(player.x, player.y, player.r, f.x, f.y, 9)) {
+        score += FRUIT_SCORE; SFX.play('coin'); burst(f.x, f.y, ['#ff6b6b', '#ffd166'], 8);
+        fruits.splice(i, 1);
+      }
+    }
+  }
+
+  function step(dt) {
+    if (state !== 'run') return;
+    if (shootCdT > 0) shootCdT -= dt;
+    if (mouthT > 0) mouthT -= dt;
+    if (iframeT > 0) iframeT -= dt;
+    var target = (leftHeld && !rightHeld) ? -MAX_VX : (rightHeld && !leftHeld) ? MAX_VX : 0;
+    player.vx = target;
+    if (target < 0) player.dir = -1; else if (target > 0) player.dir = 1;
+    stepBody(player, dt, platforms);
+    stepBubbles(dt);
+    stepEnemies(dt);
+    stepFruits(dt);
+    if (enemies.length === 0) onLevelClear();
+  }
+
+  function roundRect(x, y, w, h, rad) {
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
+  function drawBg() {
+    var g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#163a63'); g.addColorStop(1, '#0a1a30');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+  function drawPlatform(p) {
+    ctx.fillStyle = p.ground ? '#3f7d4a' : '#8a6b4a';
+    roundRect(p.x + 1, p.y, p.w - 2, p.h, 3); ctx.fill();
+    ctx.fillStyle = p.ground ? '#5aa866' : '#a9875e';
+    ctx.fillRect(p.x + 1, p.y, p.w - 2, 3);
+  }
+  function drawBubble(b) {
+    if (b.state === 'shoot') {
+      ctx.globalAlpha = 0.85; ctx.fillStyle = '#bfe9ff';
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 0.6, 0, 6.2832); ctx.fill();
+      ctx.globalAlpha = 1;
+      return;
+    }
+    var pulse = 1 + Math.sin(now() / 160 + b.x) * 0.04;
+    ctx.globalAlpha = 0.5; ctx.fillStyle = '#cdeeff';
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r * pulse, 0, 6.2832); ctx.fill();
+    ctx.globalAlpha = 1; ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r * pulse, 0, 6.2832); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,.55)';
+    ctx.beginPath(); ctx.arc(b.x - b.r * 0.35, b.y - b.r * 0.35, b.r * 0.22, 0, 6.2832); ctx.fill();
+    if (b.enemy) drawEnemyShape(b.x, b.y, b.r * 0.6, b.enemy.angry);
+  }
+  function drawEnemyShape(cx, cy, r, angry) {
+    ctx.fillStyle = angry ? '#e5484d' : '#f08a24';
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(cx - r * 0.35, cy - r * 0.1, r * 0.22, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + r * 0.35, cy - r * 0.1, r * 0.22, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#222';
+    ctx.beginPath(); ctx.arc(cx - r * 0.35, cy - r * 0.1, r * 0.1, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + r * 0.35, cy - r * 0.1, r * 0.1, 0, 6.2832); ctx.fill();
+  }
+  function drawEnemy(en) {
+    drawEnemyShape(en.x, en.y, en.r, en.angry);
+    ctx.fillStyle = en.angry ? '#a01f22' : '#c96b1a';
+    ctx.fillRect(en.x - en.r * 0.5, en.y + en.r * 0.7, en.r * 0.3, en.r * 0.4);
+    ctx.fillRect(en.x + en.r * 0.2, en.y + en.r * 0.7, en.r * 0.3, en.r * 0.4);
+  }
+  function drawFruit(f) {
+    var colors = ['#e5484d', '#f5d90a', '#7ee787'];
+    ctx.fillStyle = colors[f.kind % colors.length];
+    ctx.beginPath(); ctx.arc(f.x - 3, f.y + 2, 6, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(f.x + 4, f.y + 1, 6, 0, 6.2832); ctx.fill();
+    ctx.strokeStyle = '#4a7a3a'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(f.x, f.y - 4); ctx.lineTo(f.x + 1, f.y - 10); ctx.stroke();
+  }
+  function drawPlayer() {
+    if (iframeT > 0 && Math.floor(iframeT / 100) % 2 === 0) return;
+    var sx = player.x, sy = player.y, r = player.r, dir = player.dir;
+    var stretch = Math.min(0.28, Math.abs(player.vy) * 0.3);
+    var sxScale = player.vy < 0 ? 1 + stretch * 0.4 : 1 - stretch * 0.3;
+    var syScale = player.vy < 0 ? 1 - stretch * 0.6 : 1 + stretch * 0.5;
+    ctx.save(); ctx.translate(sx, sy); ctx.scale(dir * sxScale, syScale);
+    ctx.fillStyle = '#7fe7c4'; ctx.strokeStyle = '#3f9b7c'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(-r * 0.4, -r * 1.1, r * 0.3, 0, 6.2832); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(r * 0.4, -r * 1.1, r * 0.3, 0, 6.2832); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, 6.2832); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(r * 0.32, -r * 0.1, r * 0.28, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#223';
+    ctx.beginPath(); ctx.arc(r * 0.38, -r * 0.1, r * 0.13, 0, 6.2832); ctx.fill();
+    if (mouthT > 0) { ctx.fillStyle = '#b23b55'; ctx.beginPath(); ctx.arc(r * 0.78, r * 0.25, r * 0.22, 0, 6.2832); ctx.fill(); }
+    ctx.restore();
+  }
+  function drawHud() {
+    ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(0, 0, W, 24);
+    ctx.font = 'bold 13px Helvetica,Arial,sans-serif'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'left'; ctx.fillText('점수 ' + score, 6, 12);
+    ctx.textAlign = 'center'; ctx.fillText('레벨 ' + ((levelIdx || 0) + 1) + ' · ♥' + lives, W / 2, 12);
+    ctx.textAlign = 'right'; ctx.fillText('최고 ' + Math.max(best, score), W - 6, 12);
+  }
+  function draw() {
+    drawBg();
+    ctx.save();
+    if (shakeT > 0) ctx.translate((Math.random() * 2 - 1) * 6 * shakeT, (Math.random() * 2 - 1) * 6 * shakeT);
+    var i;
+    for (i = 0; i < platforms.length; i++) drawPlatform(platforms[i]);
+    for (i = 0; i < fruits.length; i++) drawFruit(fruits[i]);
+    for (i = 0; i < enemies.length; i++) if (enemies[i].state === 'walk') drawEnemy(enemies[i]);
+    for (i = 0; i < bubbles.length; i++) drawBubble(bubbles[i]);
+    if (state === 'run') drawPlayer();
+    for (i = 0; i < particles.length; i++) {
+      var p = particles[i];
+      ctx.globalAlpha = Math.max(0, p.life); ctx.fillStyle = p.c;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.2832); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+    drawHud();
+    if (flashT > 0) { ctx.fillStyle = 'rgba(255,255,255,' + (flashT * 0.5) + ')'; ctx.fillRect(0, 0, W, H); }
+    tfx.draw(ctx);
+  }
+
+  var last = 0;
+  function loop() {
+    var t = now(), dt = t - last; last = t;
+    if (dt > 40) dt = 40; if (dt < 0) dt = 0;
+    step(dt); stepFx(); draw();
+    frame();
+  }
+  function frame() {
+    var r = window.requestAnimationFrame || window.webkitRequestAnimationFrame;
+    if (r) r.call(window, loop); else setTimeout(loop, 16);
+  }
+
+  levelIdx = 0; score = 0; lives = 3;
+  loadLevel(0);
+  draw();
+  last = now(); frame();
+})();
+</script>
+<script>SFX.attachBgm('a');</script>
+</body>
+</html>
