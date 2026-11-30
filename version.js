@@ -3,6 +3,6 @@
 // - 그 외 자잘한 업데이트(버그 수정, 레벨 추가, 작은 기능): 마지막 숫자를
 //   0.x.1, 0.x.2 처럼 올림
 // 정식 릴리즈 개념이 없는 개인 저장소라 1.0은 없음 — 계속 0.x(.y)로만 올라감.
-window.APP_VERSION = '0.6.4';
-window.APP_VERSION_NOTE = '백업/복원: Firebase 데이터베이스 보안 비밀(Secret) 대신 이메일 로그인(Firebase Authentication)으로 백업 올리기/불러오기를 할 수 있게 추가(비밀은 더 이상 입력하지 않음, 로그인 토큰은 이 기기에만 저장)';
+window.APP_VERSION = '0.7';
+window.APP_VERSION_NOTE = '새 게임 "마작 솔리테어" 추가 — 전통 144장 구성과 레벨 모양 84종(ffalt/mah, MIT, 레벨 데이터만 재사용)은 그대로 참고하고 그림은 전부 간단한 색/한글 글자로 새로 그림. sound.js에 힌트/다시 섞기 효과음 추가';
 window.APP_VERSION_DATE = '2026-11-30';

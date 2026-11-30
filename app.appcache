@@ -1,9 +1,9 @@
 CACHE MANIFEST
-# v133 2026-11-30
+# v134 2026-11-30
 
 version.js?v=1
 emoji.js?v=16
-sound.js?v=50
+sound.js?v=51
 touchfx.js?v=3
 vfx.js?v=2
 vendor/webaudiofont/WebAudioFontPlayer.js?v=1
@@ -43,6 +43,8 @@ piano.html
 breakout.html
 rushhour.html
 rushhour-levels.txt?v=2
+mahjong.html
+mahjong-boards.txt?v=1
 sudoku.html
 gomoku.html
 chess.html

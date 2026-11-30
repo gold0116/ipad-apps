@@ -812,7 +812,11 @@
     // 버블 슈터: 폭탄/무지개 같은 특수 구슬을 쏠 때(보통 구슬 'shoot'보다 더 묵직하게)
     specialshoot: function () { tone(260, 0.12, 'sawtooth', 0.1, 0, 700); tone(520, 0.08, 'square', 0.08, 0.06, 900); },
     // 공용 버튼 클릭(짧고 가벼운 "딱")
-    click:  function () { tone(1400, 0.03, 'square', 0.06, 0); }
+    click:  function () { tone(1400, 0.03, 'square', 0.06, 0); },
+    // 마작: 힌트로 짝 두 개를 비춰줄 때의 "딩"
+    hint:   function () { dtone(1100, 0.12, 'sine', 0.1, 0); tone(1400, 0.1, 'sine', 0.07, 0.06); },
+    // 마작: 남은 타일을 다시 섞을 때의 "휘리릭"
+    shuffle: function () { tone(500, 0.18, 'sawtooth', 0.09, 0, 1200); tone(700, 0.14, 'sawtooth', 0.07, 0.08, 1500); }
   };
 
   // 게임 화면 위쪽에 "배경음" 선택 칸을 붙인다. 게임마다 선택을 기억하고,
@@ -893,7 +897,7 @@
       }
       if (FX[name]) FX[name]();
     },
-    version: 50,
+    version: 51,
     // ---- 리듬 게임 / MIDI 미리 듣기용 곡 시계 ----
     now: function () { return ctx ? ctx.currentTime : -1; },
     ready: function () { return !!ctx && (!ctx.state || ctx.state === 'running'); },
@@ -940,7 +944,7 @@
     setLoop: function (v) { loopOn = !!v; if (loopOn) ended = false; },
     onMusicEnd: function (cb) { endCb = cb; },
     isPlaying: function () { return playing; },
-    info: function () { return { version: 50, supported: !!AC, started: !!ctx, state: ctx ? (ctx.state || '(없음)') : '(아직 없음)', muted: muted, music: playing, wanted: wanted, musicMuted: musicMuted }; },
+    info: function () { return { version: 51, supported: !!AC, started: !!ctx, state: ctx ? (ctx.state || '(없음)') : '(아직 없음)', muted: muted, music: playing, wanted: wanted, musicMuted: musicMuted }; },
     isMuted: function () { return muted; },
     setMuted: function (v) {
       muted = !!v; try { localStorage.setItem('sfxMuted', muted ? '1' : '0'); } catch (e) {}

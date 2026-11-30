@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="ko" manifest="app.appcache">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>마작 솔리테어</title>
+<link rel="stylesheet" href="style.css?v=16">
+<style>
+  body { -webkit-user-select: none; user-select: none; }
+  #boardsel { width: 100%; font-size: 16px; padding: 10px; border: 1px solid #ccc; border-radius: 10px; margin-bottom: 8px; }
+  #stats { text-align: center; font-size: 15px; color: #666; margin: 2px 0 8px; }
+  #stats b { color: #222; }
+  #boardWrap { overflow: auto; -webkit-overflow-scrolling: touch; text-align: center; }
+  #board { position: relative; margin: 0 auto; }
+  .mj {
+    position: absolute; border-radius: 5px; background: #fdfdf2; border: 1px solid #c9c2a8;
+    box-shadow: 1px 1px 0 #b9b190, 2px 2px 0 #a8a07a;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: bold; -webkit-user-select: none; cursor: pointer;
+  }
+  .mj.blocked { filter: brightness(.72); cursor: default; }
+  .mj.sel { box-shadow: 0 0 0 3px #2f6fed, 1px 1px 0 #b9b190, 2px 2px 0 #a8a07a; }
+  .mj.hint { box-shadow: 0 0 0 3px #ffb23e, 1px 1px 0 #b9b190, 2px 2px 0 #a8a07a; }
+  .k-c { color: #1a56db; } .k-b { color: #1a7f3c; } .k-m { color: #222; }
+  .k-w { background: #1b2a4a; color: #fff; }
+  .k-dr { background: #e5484d; color: #fff; } .k-dg { background: #1a7f3c; color: #fff; } .k-dw { background: #fbf8ee; }
+  .k-f { background: #ffd6e8; color: #8a2a55; } .k-s { background: #fff3b0; color: #7a5a00; }
+  #msg { text-align: center; font-size: 15px; font-weight: bold; min-height: 20px; margin: 8px 0; color: #c33; }
+  #ctrls { text-align: center; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="top"><a href="index.html">‹ 홈</a> 마작 솔리테어</div>
+<div class="wrap">
+  <select id="boardsel"></select>
+  <div id="stats">남은 <b id="left">-</b>개 · 시간 <b id="time">0:00</b> · 최고 <b id="best">-</b></div>
+  <div id="boardWrap"><div id="board"></div></div>
+  <div id="msg"></div>
+  <div id="ctrls">
+    <button class="btn" id="hintBtn">힌트</button>
+    <button class="btn gray" id="shuffleBtn">다시 섞기</button>
+    <button class="btn gray" id="newBtn">새 게임</button>
+  </div>
+</div>
+<script>
+(function () {
+  function $(i) { return document.getElementById(i); }
+  function elFor(idx) { return document.querySelector('#board [data-i="' + idx + '"]'); }
+  function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+
+  // ---- 타일 종류 42개: 만/통/삭 수패(1~9×3종) + 바람 4 + 삼원패 3 + 꽃 4 + 계절 4
+  // (전통 마작 144장 구성: 34종×4장=136 + 꽃/계절 낱장 8장. 그림은 전부 간단한
+  // 색/한글 글자로만 표현 — 원작(ffalt/mah, MIT) 타일 그림은 세트마다 라이선스가
+  // 달라서(일부 GPLv3) 그대로 쓰지 않고 레벨 모양·규칙만 참고함)
+  var KIND = [];
+  (function () {
+    var i;
+    for (i = 0; i < 9; i++) KIND.push({ cls: 'k-c', label: (i + 1) + '통' });
+    for (i = 0; i < 9; i++) KIND.push({ cls: 'k-b', label: (i + 1) + '삭' });
+    for (i = 0; i < 9; i++) KIND.push({ cls: 'k-m', label: (i + 1) + '만' });
+    var winds = ['동', '남', '서', '북'];
+    for (i = 0; i < 4; i++) KIND.push({ cls: 'k-w', label: winds[i] });
+    KIND.push({ cls: 'k-dr', label: '중' });
+    KIND.push({ cls: 'k-dg', label: '발' });
+    KIND.push({ cls: 'k-dw', label: '' }); // 백(白) 드래곤은 전통적으로 빈 타일
+    var flowers = ['매', '란', '국', '죽'];
+    for (i = 0; i < 4; i++) KIND.push({ cls: 'k-f', label: flowers[i] }); // 34-37: 꽃(서로 아무거나 매칭)
+    var seasons = ['봄', '여름', '가을', '겨울'];
+    for (i = 0; i < 4; i++) KIND.push({ cls: 'k-s', label: seasons[i] }); // 38-41: 계절(서로 아무거나 매칭)
+  })();
+  function kindsMatch(a, b) {
+    if (a === b) return true;
+    if (a >= 34 && a <= 37 && b >= 34 && b <= 37) return true;
+    if (a >= 38 && a <= 41 && b >= 38 && b <= 41) return true;
+    return false;
+  }
+  function buildPool() {
+    var pool = [], i;
+    for (i = 0; i < 34; i++) { pool.push(i, i, i, i); }
+    for (i = 34; i < 42; i++) pool.push(i);
+    return pool; // 136 + 8 = 144장, 보드마다 칸 수가 정확히 144개임(원작 데이터 확인됨)
+  }
+
+  // ---- 보드(레벨) 84개: ffalt/mah(MIT)의 boards.json을 그 저장소의 디코드
+  // 로직 그대로 풀어서 "이름|분류|z,x,y;z,x,y;..." 줄 형식으로 미리 변환해 둔
+  // mahjong-boards.txt를 읽는다(순수 좌표 데이터라 코드 재사용 문제 없음)
+  var CATKR = { Animals: '동물', Architecture: '건축', Plants: '식물', Shapes: '도형', Symbols: '기호' };
+  var BOARDS = [];
+  function loadBoards(cb) {
+    var x = new XMLHttpRequest();
+    x.open('GET', 'mahjong-boards.txt?v=1', true);
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      if (x.status < 200 || x.status >= 300) { $('msg').textContent = '레벨 데이터를 불러오지 못했어요'; return; }
+      var lines = x.responseText.split('\n');
+      for (var i = 0; i < lines.length; i++) {
+        var line = lines[i]; if (!line) continue;
+        var parts = line.split('|');
+        var coordParts = parts[2].split(';'), places = [];
+        for (var j = 0; j < coordParts.length; j++) {
+          var xyz = coordParts[j].split(',');
+          places.push([parseInt(xyz[0], 10), parseInt(xyz[1], 10), parseInt(xyz[2], 10)]);
+        }
+        BOARDS.push({ name: parts[0], cat: parts[1], places: places });
+      }
+      cb();
+    };
+    x.onerror = function () { $('msg').textContent = '레벨 데이터를 불러오지 못했어요(네트워크)'; };
+    x.send();
+  }
+  function buildSelect() {
+    var byCat = {}, order = [], i;
+    for (i = 0; i < BOARDS.length; i++) {
+      var c = BOARDS[i].cat;
+      if (!byCat[c]) { byCat[c] = []; order.push(c); }
+      byCat[c].push(i);
+    }
+    var h = '';
+    for (i = 0; i < order.length; i++) {
+      var cat = order[i];
+      h += '<optgroup label="' + (CATKR[cat] || cat) + '">';
+      for (var m = 0; m < byCat[cat].length; m++) {
+        var idx = byCat[cat][m];
+        h += '<option value="' + idx + '">' + BOARDS[idx].name + '</option>';
+      }
+      h += '</optgroup>';
+    }
+    $('boardsel').innerHTML = h;
+  }
+
+  // ---- 게임 상태 ----
+  var stones = [], curBoard = 0, selIdx = -1, matches = 0, elapsed = 0, timer = null, best = 0;
+  try { best = parseInt(localStorage.getItem('bestMahjong') || '0', 10) || 0; } catch (e) {}
+  var geom = { minX: 0, minY: 0, cell: 30, half: 15, zpix: 3 };
+
+  // "열린 타일" 판정: 바로 위(z+1, x/y ±1 범위)에 타일이 있으면 막힘, 없어도
+  // 왼쪽(x-2)·오른쪽(x+2) 둘 다 타일이 있으면 막힘 — 전통 마작 솔리테어의
+  // 표준 규칙 그대로(특정 구현의 코드가 아니라 장르 공통 규칙).
+  function computeBlocked() {
+    for (var i = 0; i < stones.length; i++) {
+      var s = stones[i]; if (s.removed) continue;
+      var top = false, left = false, right = false;
+      for (var j = 0; j < stones.length; j++) {
+        if (i === j) continue;
+        var t = stones[j]; if (t.removed) continue;
+        if (t.z === s.z + 1 && Math.abs(t.x - s.x) <= 1 && Math.abs(t.y - s.y) <= 1) top = true;
+        else if (t.z === s.z && t.y === s.y && t.x === s.x - 2) left = true;
+        else if (t.z === s.z && t.y === s.y && t.x === s.x + 2) right = true;
+      }
+      s.blocked = top || (left && right);
+    }
+  }
+
+  function computeGeom() {
+    var places = BOARDS[curBoard].places;
+    var minX = places[0][1], maxX = minX, minY = places[0][2], maxY = minY, maxZ = 0;
+    for (var i = 0; i < places.length; i++) {
+      var p = places[i];
+      if (p[1] < minX) minX = p[1]; if (p[1] > maxX) maxX = p[1];
+      if (p[2] < minY) minY = p[2]; if (p[2] > maxY) maxY = p[2];
+      if (p[0] > maxZ) maxZ = p[0];
+    }
+    var spanX = (maxX - minX) / 2 + 1, spanY = (maxY - minY) / 2 + 1;
+    var availW = Math.min(window.innerWidth - 24, 920);
+    var availH = Math.max(window.innerHeight - 260, 220);
+    var cell = Math.floor(Math.min(availW / spanX, availH / spanY));
+    if (cell > 46) cell = 46; if (cell < 16) cell = 16;
+    geom.minX = minX; geom.minY = minY; geom.cell = cell; geom.half = cell / 2;
+    geom.maxZ = maxZ;
+    // z가 올라갈수록 겹쳐 보이게 살짝 들어올리는 효과. 레벨 수와 무관하게 "맨 위
+    // 층의 총 들림"을 타일 크기의 일정 비율로 고정해 둬야, 층이 많은 보드에서
+    // 누적된 오프셋이 생판 다른 타일 쪽으로 밀려나 클릭을 가로채는 버그가 안 생김
+    // (처음엔 레벨당 고정 오프셋을 더했다가 Playwright로 겹침 문제를 확인하고 고침).
+    geom.zpix = maxZ > 0 ? (cell * 0.22) / maxZ : 0;
+    var bw = (maxX - minX) * geom.half + cell + geom.zpix * maxZ;
+    var bh = (maxY - minY) * geom.half + cell + geom.zpix * maxZ;
+    $('board').style.width = bw + 'px';
+    $('board').style.height = bh + 'px';
+  }
+  function tilePixel(s) {
+    return { x: (s.x - geom.minX) * geom.half - s.z * geom.zpix, y: (s.y - geom.minY) * geom.half - s.z * geom.zpix };
+  }
+
+  function render() {
+    var html = '';
+    for (var i = 0; i < stones.length; i++) {
+      var s = stones[i]; if (s.removed) continue;
+      var p = tilePixel(s), k = KIND[s.v];
+      var cls = 'mj ' + k.cls + (s.blocked ? ' blocked' : '') + (i === selIdx ? ' sel' : '');
+      html += '<div class="' + cls + '" data-i="' + i + '" style="left:' + p.x + 'px;top:' + p.y + 'px;width:' + geom.cell + 'px;height:' + geom.cell + 'px;font-size:' + Math.floor(geom.cell * 0.34) + 'px;z-index:' + (s.z * 1000 + i) + '">' + k.label + '</div>';
+    }
+    $('board').innerHTML = html;
+    var els = $('board').childNodes;
+    for (var n = 0; n < els.length; n++) {
+      (function (el) { el.onclick = function () { tap(parseInt(this.getAttribute('data-i'), 10)); }; })(els[n]);
+    }
+    updateStats();
+  }
+
+  function sparkPos(s) {
+    var p = tilePixel(s);
+    if (window.VFX) VFX.burst($('board'), p.x + geom.cell / 2, p.y + geom.cell / 2, { count: 14, speed: 2.2, colors: ['#ffd166', '#7ee787', '#5ec9f0'] });
+  }
+  function celebrate() {
+    var r = $('board').getBoundingClientRect();
+    for (var n = 0; n < 8; n++) {
+      (function (n) {
+        setTimeout(function () {
+          if (window.VFX) VFX.burst($('board'), Math.random() * r.width, Math.random() * r.height, { count: 14, speed: 2.6, colors: ['#ffd166', '#7ee787', '#5ec9f0', '#f783ac'] });
+        }, n * 90);
+      })(n);
+    }
+  }
+
+  function setMsg(t) { $('msg').textContent = t; }
+  function formatTime(s) { var m = Math.floor(s / 60), r = s % 60; return m + ':' + (r < 10 ? '0' : '') + r; }
+  function updateStats() {
+    var remaining = 0;
+    for (var i = 0; i < stones.length; i++) if (!stones[i].removed) remaining++;
+    $('left').textContent = remaining;
+    $('time').textContent = formatTime(elapsed);
+    $('best').textContent = best ? formatTime(best) : '-';
+  }
+  function startTimer() { stopTimer(); timer = setInterval(function () { elapsed++; updateStats(); }, 1000); }
+  function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
+
+  function freeTiles() {
+    var free = [];
+    for (var i = 0; i < stones.length; i++) if (!stones[i].removed && !stones[i].blocked) free.push(i);
+    return free;
+  }
+  function findFreePair() {
+    var free = freeTiles();
+    for (var a = 0; a < free.length; a++) {
+      for (var b = a + 1; b < free.length; b++) {
+        if (kindsMatch(stones[free[a]].v, stones[free[b]].v)) return [free[a], free[b]];
+      }
+    }
+    return null;
+  }
+
+  function checkEnd() {
+    var remaining = 0;
+    for (var i = 0; i < stones.length; i++) if (!stones[i].removed) remaining++;
+    if (remaining === 0) {
+      stopTimer();
+      setMsg('🎉 완성! ' + formatTime(elapsed) + ' · ' + matches + '쌍');
+      $('msg').style.color = '#1a7f3c';
+      if (!best || elapsed < best) { best = elapsed; try { localStorage.setItem('bestMahjong', best); } catch (e) {} }
+      SFX.play('win');
+      celebrate();
+      updateStats();
+      return;
+    }
+    $('msg').style.color = '#c33';
+    if (findFreePair()) setMsg('');
+    else setMsg('더 짝 지을 수 있는 타일이 없어요 — "다시 섞기"를 눌러보세요');
+  }
+
+  function tap(i) {
+    var s = stones[i];
+    if (!s || s.removed) return;
+    if (s.blocked) { SFX.play('mismatch'); var el = elFor(i); if (el && window.VFX) VFX.shake(el); return; }
+    if (selIdx === i) { selIdx = -1; SFX.play('click'); render(); return; }
+    if (selIdx < 0) { selIdx = i; SFX.play('click'); render(); return; }
+    var a = stones[selIdx];
+    if (kindsMatch(a.v, s.v)) {
+      sparkPos(a); sparkPos(s);
+      a.removed = true; s.removed = true;
+      matches++; selIdx = -1;
+      SFX.play('match');
+      computeBlocked();
+      render();
+      checkEnd();
+    } else {
+      SFX.play('mismatch');
+      var e1 = elFor(selIdx), e2 = elFor(i);
+      if (e1 && window.VFX) VFX.shake(e1);
+      if (e2 && window.VFX) VFX.shake(e2);
+      selIdx = i; // 바로 새 선택으로 이어서 다시 시도하기 쉽게
+      render();
+    }
+  }
+
+  function newGame(idx) {
+    curBoard = idx;
+    var places = BOARDS[idx].places;
+    var pool = shuffle(buildPool());
+    stones = [];
+    for (var i = 0; i < places.length; i++) {
+      stones.push({ z: places[i][0], x: places[i][1], y: places[i][2], v: pool[i], removed: false, blocked: false });
+    }
+    selIdx = -1; matches = 0; elapsed = 0;
+    setMsg(''); $('msg').style.color = '#c33';
+    computeBlocked();
+    computeGeom();
+    render();
+    startTimer();
+  }
+
+  $('hintBtn').onclick = function () {
+    var pair = findFreePair();
+    if (!pair) { setMsg('지금은 짝 지을 수 있는 타일이 없어요 — 다시 섞기를 눌러보세요'); return; }
+    SFX.play('hint');
+    var e1 = elFor(pair[0]), e2 = elFor(pair[1]);
+    if (e1) e1.className += ' hint';
+    if (e2) e2.className += ' hint';
+    setTimeout(render, 900);
+  };
+  $('shuffleBtn').onclick = function () {
+    var remainIdx = [], i;
+    for (i = 0; i < stones.length; i++) if (!stones[i].removed) remainIdx.push(i);
+    var vals = [];
+    for (i = 0; i < remainIdx.length; i++) vals.push(stones[remainIdx[i]].v);
+    shuffle(vals);
+    for (i = 0; i < remainIdx.length; i++) stones[remainIdx[i]].v = vals[i];
+    selIdx = -1;
+    computeBlocked();
+    SFX.play('shuffle');
+    render();
+    checkEnd();
+  };
+  $('newBtn').onclick = function () { newGame(curBoard); };
+  $('boardsel').onchange = function () { newGame(parseInt(this.value, 10)); };
+  window.addEventListener('resize', function () { computeGeom(); render(); }, false);
+  window.addEventListener('orientationchange', function () { computeGeom(); render(); }, false);
+
+  loadBoards(function () {
+    buildSelect();
+    newGame(0);
+  });
+})();
+</script>
+<script src="sound.js?v=51"></script>
+<script src="vfx.js?v=2"></script>
+<script>SFX.attachBgm();</script>
+</body>
+</html>
