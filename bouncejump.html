@@ -122,7 +122,12 @@
   var MAXJUMP = (JUMP_VY * JUMP_VY) / (2 * GRAVITY);
   var SAFE_GAP_MIN = 70, SAFE_GAP_MAX = MAXJUMP * 0.82;
   var SLIP_MS = 700;                    // 얼음 발판을 밟은 뒤 조작이 둔해지는 시간
-  var CLOUD_LIFE_MS = 2600;             // 구름 발판이 밟든 안 밟든 사라지기까지 걸리는 시간
+  // 구름 발판: 예전엔 한 번 생기면 일정 시간 뒤 영영 사라졌는데, 하필 그
+  // 구간에 구름만 있으면 다시는 못 올라가는 상황이 생길 수 있어서(사용자
+  // 지적) 아예 없어지지 않고 "보였다 안 보였다" 반복하며 옆으로 흘러가게
+  // 바꿈 — 타이밍만 맞으면 같은 구름을 몇 번이고 다시 밟을 수 있음.
+  var CLOUD_ON_MS = 1700, CLOUD_OFF_MS = 1300, CLOUD_FADE_MS = 250;
+  var CLOUD_CYCLE_MS = CLOUD_ON_MS + CLOUD_OFF_MS;
   var ITEM_CHANCE = 0.09;               // 발판을 만들 때마다 열기구 아이템이 뜰 확률
   var FLY_VY = -0.4, FLY_MS = 3400;     // 열기구: 상승 속도, 지속 시간
 
@@ -153,7 +158,11 @@
       var x = w / 2 + 10 + Math.random() * (W - w - 20);
       var plat = { x: x, y: y, w: w, h: 12, type: type, broken: false, breakT: 1 };
       if (type === 'moving') { plat.dir = Math.random() < 0.5 ? -1 : 1; plat.speed = 0.03 + Math.random() * 0.025; plat.xMin = w / 2 + 8; plat.xMax = W - w / 2 - 8; }
-      if (type === 'cloud') plat.cloudLife = 1;
+      if (type === 'cloud') {
+        plat.dir = Math.random() < 0.5 ? -1 : 1; plat.speed = 0.015 + Math.random() * 0.015; plat.xMin = w / 2 + 8; plat.xMax = W - w / 2 - 8;
+        plat.cloudT = Math.random() * CLOUD_CYCLE_MS; // 구름끼리 타이밍이 겹치지 않게 시작 위치를 무작위로
+        plat.cloudSolid = true; plat.cloudAlpha = 1;
+      }
       if (type === 'spike') {
         // 가시는 1~3개만, 폭도 발판의 40%를 넘지 않게 — 작은 발판에서 가시가
         // 발판 대부분을 차지해 설 자리가 거의 없어지는 문제가 있었음.
@@ -229,7 +238,7 @@
     if (flyT <= 0 && player.vy > 0) {
       for (var i = 0; i < platforms.length; i++) {
         var p = platforms[i];
-        if (p.broken) continue;
+        if (p.broken || (p.type === 'cloud' && !p.cloudSolid)) continue;
         if (prevY + player.r <= p.y && player.y + player.r >= p.y &&
             player.x + player.r > p.x - p.w / 2 && player.x - player.r < p.x + p.w / 2) {
           if (p.type === 'spike' && player.x > p.spikeX0 && player.x < p.spikeX1) {
@@ -253,16 +262,20 @@
 
     for (var j = 0; j < platforms.length; j++) {
       var mp = platforms[j];
-      if (mp.type === 'moving') {
+      if (mp.type === 'moving' || mp.type === 'cloud') {
         mp.x += mp.dir * mp.speed * dt;
         if (mp.x < mp.xMin) { mp.x = mp.xMin; mp.dir = 1; }
         if (mp.x > mp.xMax) { mp.x = mp.xMax; mp.dir = -1; }
       }
-      if (mp.type === 'cloud' && !mp.broken) {
-        mp.cloudLife -= dt / CLOUD_LIFE_MS;
-        // breakT를 1로 켜면 이미 cloudLife로 다 희미해진 뒤 갑자기 다시 선명해져 보이는
-        // 깜빡임이 생겨서, 사라지는 중엔 0으로 둬 계속 투명한 채로 이어지게 함.
-        if (mp.cloudLife <= 0) { mp.broken = true; mp.breakT = 0; }
+      if (mp.type === 'cloud') {
+        // 보였다/안 보였다를 영원히 반복(사라진 채 끝나지 않음) — 켜진 구간
+        // 앞뒤로 짧게 페이드만 주고, 그 페이드 구간 포함 켜진 동안만 밟힘.
+        mp.cloudT = (mp.cloudT + dt) % CLOUD_CYCLE_MS;
+        if (mp.cloudT < CLOUD_ON_MS) {
+          mp.cloudSolid = true;
+          mp.cloudAlpha = mp.cloudT < CLOUD_FADE_MS ? mp.cloudT / CLOUD_FADE_MS
+            : (CLOUD_ON_MS - mp.cloudT < CLOUD_FADE_MS ? (CLOUD_ON_MS - mp.cloudT) / CLOUD_FADE_MS : 1);
+        } else { mp.cloudSolid = false; mp.cloudAlpha = 0; }
       }
       if (mp.broken) mp.breakT -= dt / 300;
     }
@@ -296,7 +309,7 @@
   function drawPlatform(p) {
     var sy = p.y - camY;
     if (sy < -24 || sy > H + 24) return;
-    var alpha = p.broken ? Math.max(0, p.breakT) : (p.type === 'cloud' ? clamp(p.cloudLife, 0, 1) : 1);
+    var alpha = p.broken ? Math.max(0, p.breakT) : (p.type === 'cloud' ? clamp(p.cloudAlpha, 0, 1) : 1);
     ctx.globalAlpha = alpha;
     roundRect(p.x - p.w / 2, sy, p.w, p.h, 4); ctx.fillStyle = PLAT_COLOR[p.type] || PLAT_COLOR.fixed; ctx.fill();
     if (p.type === 'spring') {
@@ -314,8 +327,16 @@
       ctx.beginPath(); ctx.moveTo(p.x - p.w / 2 + 4, sy + 3); ctx.lineTo(p.x + p.w / 2 - 4, sy + 3); ctx.stroke();
     }
     if (p.type === 'cloud') {
+      // 뭉게구름처럼 더 통통하게 — 밑이 얇은 막대처럼 보인다는 피드백으로
+      // 가운데 쪽(seYMid)을 중심으로 겹친 큰 원 여러 개를 둘러 두께감을 줌.
       ctx.fillStyle = PLAT_COLOR.cloud;
-      ctx.beginPath(); ctx.arc(p.x - p.w * 0.22, sy + 1, 7, 0, 6.2832); ctx.arc(p.x, sy - 2, 8, 0, 6.2832); ctx.arc(p.x + p.w * 0.22, sy + 1, 7, 0, 6.2832); ctx.fill();
+      var pr = Math.max(9, p.w * 0.19), midY = sy + p.h / 2;
+      ctx.beginPath();
+      ctx.arc(p.x - p.w * 0.3, midY, pr * 0.85, 0, 6.2832);
+      ctx.arc(p.x - p.w * 0.08, midY - pr * 0.4, pr * 1.05, 0, 6.2832);
+      ctx.arc(p.x + p.w * 0.18, midY - pr * 0.1, pr * 0.95, 0, 6.2832);
+      ctx.arc(p.x + p.w * 0.38, midY + pr * 0.15, pr * 0.75, 0, 6.2832);
+      ctx.fill();
     }
     if (p.type === 'spike') {
       var sxw = p.spikeX1 - p.spikeX0, n = p.spikeCount || 1, seg = sxw / n;
