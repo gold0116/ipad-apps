@@ -226,7 +226,11 @@
       var cls = 'mj ' + k.cls + (s.blocked ? ' blocked' : '') + (i === selIdx ? ' sel' : '');
       var inner = k.shape ? pipHTML(k.n, k.shape) : k.label;
       var bgStyle = k.bg ? ';background:' + k.bg : '';
-      html += '<div class="' + cls + '" data-i="' + i + '" style="left:' + p.x + 'px;top:' + p.y + 'px;width:' + geom.cell + 'px;height:' + geom.cell + 'px;font-size:' + Math.floor(geom.cell * 0.34) + 'px;z-index:' + (s.z * 1000 + i) + bgStyle + '">' + inner + '</div>';
+      // 한자(바람/삼원/꽃/계절)는 점 패턴과 달리 글자 자체가 타일 대부분을
+      // 채워야 메인 메뉴 아이콘(🀄)만큼 크고 또렷해 보인다는 피드백으로 키움
+      // (점 패턴 타일은 font-size를 안 써서 이 비율과 무관).
+      var fontPct = k.shape ? 0.34 : 0.62;
+      html += '<div class="' + cls + '" data-i="' + i + '" style="left:' + p.x + 'px;top:' + p.y + 'px;width:' + geom.cell + 'px;height:' + geom.cell + 'px;font-size:' + Math.floor(geom.cell * fontPct) + 'px;z-index:' + (s.z * 1000 + i) + bgStyle + '">' + inner + '</div>';
     }
     $('board').innerHTML = html;
     var els = $('board').childNodes;
