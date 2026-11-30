@@ -22,8 +22,13 @@
   .mj.blocked { filter: brightness(.72); cursor: default; }
   .mj.sel { box-shadow: 0 0 0 3px #2f6fed, 1px 1px 0 #b9b190, 2px 2px 0 #a8a07a; }
   .mj.hint { box-shadow: 0 0 0 3px #ffb23e, 1px 1px 0 #b9b190, 2px 2px 0 #a8a07a; }
-  .k-c { color: #1a56db; } .k-b { color: #1a7f3c; } .k-m { color: #222; }
-  .k-w { background: #1b2a4a; color: #fff; }
+  /* 통/삭/만 수패: 글자 대신 주사위 눈 같은 점 패턴(개수+모양)으로 구분 —
+     같은 모양·색이면 바로 같은 타일인 걸 알아볼 수 있게(읽지 않아도 됨) */
+  .pip { position: absolute; background: currentColor; }
+  .k-c { color: #1a56db; } .k-c .pip { border-radius: 50%; }
+  .k-b { color: #1a7f3c; } .k-b .pip { border-radius: 3px; }
+  .k-m { color: #b5451f; } .k-m .pip { border-radius: 2px; }
+  .k-w { color: #fff; }
   .k-dr { background: #e5484d; color: #fff; } .k-dg { background: #1a7f3c; color: #fff; } .k-dw { background: #fbf8ee; }
   .k-f { background: #ffd6e8; color: #8a2a55; } .k-s { background: #fff3b0; color: #7a5a00; }
   #msg { text-align: center; font-size: 15px; font-weight: bold; min-height: 20px; margin: 8px 0; color: #c33; }
@@ -50,17 +55,46 @@
   function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
 
   // ---- 타일 종류 42개: 만/통/삭 수패(1~9×3종) + 바람 4 + 삼원패 3 + 꽃 4 + 계절 4
-  // (전통 마작 144장 구성: 34종×4장=136 + 꽃/계절 낱장 8장. 그림은 전부 간단한
-  // 색/한글 글자로만 표현 — 원작(ffalt/mah, MIT) 타일 그림은 세트마다 라이선스가
-  // 달라서(일부 GPLv3) 그대로 쓰지 않고 레벨 모양·규칙만 참고함)
+  // (전통 마작 144장 구성: 34종×4장=136 + 꽃/계절 낱장 8장. 원작(ffalt/mah,
+  // MIT) 타일 그림은 세트마다 라이선스가 달라서(일부 GPLv3) 그대로 쓰지 않고
+  // 레벨 모양·규칙만 참고함)
+  //
+  // 수패(통/삭/만) 3종은 글자(예: "3통")로만 구분하면 같은 타일을 찾으려고
+  // 매번 읽어야 해서 재미없다는 실기 피드백을 받고, 주사위 눈처럼 "점 개수+
+  // 점 모양"으로 바꿈 — 통=원, 삭=막대, 만=네모 점을 1~9개 표준 배치(아래
+  // PIP_MASKS)로 찍어서, 글자를 안 읽고도 같은 모양·색이면 바로 같은 타일인
+  // 걸 알아볼 수 있게 함(숫자 세는 것도 결국 패턴 인식이라 전통 마작처럼
+  // 한자를 쓰는 것보다 오히려 이쪽이 "그림으로 찾기"에 더 가까움).
+  var PIP_MASKS = {
+    1: [[1, 1]],
+    2: [[0, 0], [2, 2]],
+    3: [[0, 0], [1, 1], [2, 2]],
+    4: [[0, 0], [0, 2], [2, 0], [2, 2]],
+    5: [[0, 0], [0, 2], [1, 1], [2, 0], [2, 2]],
+    6: [[0, 0], [1, 0], [2, 0], [0, 2], [1, 2], [2, 2]],
+    7: [[0, 0], [1, 0], [2, 0], [0, 2], [1, 2], [2, 2], [1, 1]],
+    8: [[0, 0], [0, 1], [0, 2], [1, 0], [1, 2], [2, 0], [2, 1], [2, 2]],
+    9: [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [2, 0], [2, 1], [2, 2]]
+  };
+  function pipHTML(n, shape) {
+    var mask = PIP_MASKS[n], cellPct = 100 / 3;
+    var dims = shape === 'bar' ? { w: 13, h: 30 } : { w: 24, h: 24 };
+    var html = '';
+    for (var i = 0; i < mask.length; i++) {
+      var left = mask[i][1] * cellPct + (cellPct - dims.w) / 2;
+      var top = mask[i][0] * cellPct + (cellPct - dims.h) / 2;
+      html += '<span class="pip ' + shape + '" style="left:' + left + '%;top:' + top + '%;width:' + dims.w + '%;height:' + dims.h + '%"></span>';
+    }
+    return html;
+  }
   var KIND = [];
   (function () {
     var i;
-    for (i = 0; i < 9; i++) KIND.push({ cls: 'k-c', label: (i + 1) + '통' });
-    for (i = 0; i < 9; i++) KIND.push({ cls: 'k-b', label: (i + 1) + '삭' });
-    for (i = 0; i < 9; i++) KIND.push({ cls: 'k-m', label: (i + 1) + '만' });
-    var winds = ['동', '남', '서', '북'];
-    for (i = 0; i < 4; i++) KIND.push({ cls: 'k-w', label: winds[i] });
+    for (i = 0; i < 9; i++) KIND.push({ cls: 'k-c', n: i + 1, shape: 'circle' });
+    for (i = 0; i < 9; i++) KIND.push({ cls: 'k-b', n: i + 1, shape: 'bar' });
+    for (i = 0; i < 9; i++) KIND.push({ cls: 'k-m', n: i + 1, shape: 'square' });
+    var winds = [['동', '#d9731a'], ['남', '#c0262d'], ['서', '#1a56db'], ['북', '#6a3fc4']];
+    for (i = 0; i < 4; i++) KIND.push({ cls: 'k-w', label: winds[i][0], bg: winds[i][1] });
     KIND.push({ cls: 'k-dr', label: '중' });
     KIND.push({ cls: 'k-dg', label: '발' });
     KIND.push({ cls: 'k-dw', label: '' }); // 백(白) 드래곤은 전통적으로 빈 타일
@@ -188,7 +222,9 @@
       var s = stones[i]; if (s.removed) continue;
       var p = tilePixel(s), k = KIND[s.v];
       var cls = 'mj ' + k.cls + (s.blocked ? ' blocked' : '') + (i === selIdx ? ' sel' : '');
-      html += '<div class="' + cls + '" data-i="' + i + '" style="left:' + p.x + 'px;top:' + p.y + 'px;width:' + geom.cell + 'px;height:' + geom.cell + 'px;font-size:' + Math.floor(geom.cell * 0.34) + 'px;z-index:' + (s.z * 1000 + i) + '">' + k.label + '</div>';
+      var inner = k.shape ? pipHTML(k.n, k.shape) : k.label;
+      var bgStyle = k.bg ? ';background:' + k.bg : '';
+      html += '<div class="' + cls + '" data-i="' + i + '" style="left:' + p.x + 'px;top:' + p.y + 'px;width:' + geom.cell + 'px;height:' + geom.cell + 'px;font-size:' + Math.floor(geom.cell * 0.34) + 'px;z-index:' + (s.z * 1000 + i) + bgStyle + '">' + inner + '</div>';
     }
     $('board').innerHTML = html;
     var els = $('board').childNodes;
