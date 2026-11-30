@@ -15,8 +15,10 @@
   #boardsel { width: 100%; font-size: 16px; padding: 10px; border: 1px solid #ccc; border-radius: 10px; margin-bottom: 8px; }
   #stats { text-align: center; font-size: 15px; color: #666; margin: 2px 0 8px; }
   #stats b { color: #222; }
-  #boardWrap { overflow: auto; -webkit-overflow-scrolling: touch; text-align: center; }
+  #boardWrap { overflow: hidden; text-align: center; }
   #board { display: block; margin: 0 auto; -webkit-user-select: none; cursor: pointer; }
+  #camCtrl { text-align: center; margin-top: 6px; }
+  #camCtrl button { padding: 8px 18px; font-size: 18px; }
   #msg { text-align: center; font-size: 15px; font-weight: bold; min-height: 20px; margin: 8px 0; color: #c33; }
   #ctrls { text-align: center; margin-top: 4px; }
 </style>
@@ -27,6 +29,12 @@
   <select id="boardsel"></select>
   <div id="stats">남은 <b id="left">-</b>개 · 시간 <b id="time">0:00</b> · 최고 <b id="best">-</b></div>
   <div id="boardWrap"><canvas id="board"></canvas></div>
+  <div id="camCtrl">
+    <button class="btn gray" id="zoomOut">－</button>
+    <span style="font-size:13px;color:#888">손가락 1개로 끌기, 2개로 확대/축소</span>
+    <button class="btn gray" id="zoomIn">＋</button>
+    <br><button class="btn gray" id="zoomReset" style="margin-top:4px;font-size:14px;padding:6px 14px">↻ 원래 크기로</button>
+  </div>
   <div id="msg"></div>
   <div id="ctrls">
     <button class="btn" id="hintBtn">힌트</button>
@@ -159,6 +167,16 @@
   try { best = parseInt(localStorage.getItem('bestMahjong') || '0', 10) || 0; } catch (e) {}
   var geom = { minX: 0, minY: 0, cell: 30, half: 15, zpix: 3 };
   var cv = $('board'), ctx = cv.getContext('2d');
+  // ---- 확대/축소/끌기(카메라) — balldraw.html(구슬 추첨)의 "손가락 1개 끌기
+  // + 2개 핀치"를 그대로 가져옴(실기 확인된 패턴). 캔버스 자체는 화면에 맞는
+  // 고정 크기(뷰포트)로 두고, 타일은 항상 "보드 좌표"에 그린 뒤 카메라
+  // 변환(캔버스 가운데를 기준으로 평행이동+확대)만 입혀서 보여준다 — 그래서
+  // 기존 draw계열 함수(tilePixel 등)는 전혀 안 바꿔도 됨.
+  var camX = 0, camY = 0, zoom = 1, ZOOM_MIN = 1, ZOOM_MAX = 3.5, boardW = 0, boardH = 0;
+  function setZoom(v) { zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, v)); }
+  function resetCam() { zoom = 1; camX = boardW / 2; camY = boardH / 2; }
+  function worldToScreen(wx, wy) { return { x: (wx - camX) * zoom + cv.width / 2, y: (wy - camY) * zoom + cv.height / 2 }; }
+  function screenToWorld(sx, sy) { return { x: (sx - cv.width / 2) / zoom + camX, y: (sy - cv.height / 2) / zoom + camY }; }
 
   // "열린 타일" 판정: 바로 위(z+1, x/y ±1 범위)에 타일이 있으면 막힘, 없어도
   // 왼쪽(x-2)·오른쪽(x+2) 둘 다 타일이 있으면 막힘 — 전통 마작 솔리테어의
@@ -192,7 +210,8 @@
     // (예전엔 실제 여백이 32px인데 24px로 계산해서, 보드가 실제 여백보다
     // 살짝 더 크게 잡혀 일부 타일이 화면 밖으로 잘려 보였음).
     var availW = Math.min(window.innerWidth - 14, 920);
-    var availH = Math.max(window.innerHeight - 260, 220);
+    // 확대/축소 컨트롤 줄이 하나 더 생긴 만큼(약 50px) 여백 계산에 반영
+    var availH = Math.max(window.innerHeight - 310, 220);
     var cell = Math.floor(Math.min(availW / spanX, availH / spanY));
     if (cell > 46) cell = 46; if (cell < 16) cell = 16;
     geom.minX = minX; geom.minY = minY; geom.cell = cell; geom.half = cell / 2;
@@ -202,9 +221,13 @@
     // 누적된 오프셋이 생판 다른 타일 쪽으로 밀려나 클릭을 가로채는 버그가 안 생김
     // (처음엔 레벨당 고정 오프셋을 더했다가 Playwright로 겹침 문제를 확인하고 고침).
     geom.zpix = maxZ > 0 ? (cell * 0.22) / maxZ : 0;
-    var bw = (maxX - minX) * geom.half + cell + geom.zpix * maxZ;
-    var bh = (maxY - minY) * geom.half + cell + geom.zpix * maxZ;
-    cv.width = Math.round(bw); cv.height = Math.round(bh);
+    boardW = (maxX - minX) * geom.half + cell + geom.zpix * maxZ;
+    boardH = (maxY - minY) * geom.half + cell + geom.zpix * maxZ;
+    // 캔버스는 보드 크기가 아니라 "화면에 보이는 창"(뷰포트) 크기로 고정해
+    // 둔다 — 기본(zoom=1) 상태에서는 이 창 크기 자체가 보드가 딱 맞게
+    // 들어오도록 cell을 계산했으니 이전과 똑같이 보이고, 확대하면 이 창
+    // 안에서 보드의 일부만 커 보이며 끌어서 다른 부분을 볼 수 있게 된다.
+    cv.width = Math.round(availW); cv.height = Math.round(availH);
   }
   function tilePixel(s) {
     return { x: (s.x - geom.minX) * geom.half - s.z * geom.zpix, y: (s.y - geom.minY) * geom.half - s.z * geom.zpix };
@@ -265,7 +288,14 @@
   // 전혀 없으니 아무리 자주 불러도(선택/매칭/힌트/보드 전환 전부) 쌓이는
   // 노드가 없다. 그림판 되돌리기와 같은 원리(사용자 아이디어).
   function render() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, cv.width, cv.height);
+    // 카메라 변환(평행이동+확대) 하나만 입히면, 그 안의 drawTile/drawRing은
+    // 그대로 "보드 좌표"에 그리면 돼서 전혀 안 바꿔도 된다.
+    ctx.save();
+    ctx.translate(cv.width / 2, cv.height / 2);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-camX, -camY);
     var k, s;
     for (k = 0; k < drawOrder.length; k++) {
       s = stones[drawOrder[k]];
@@ -276,11 +306,15 @@
       if (s.idx === selIdx) drawRing(s, '#2f6fed');
       else if (s.hintOn) drawRing(s, '#ffb23e');
     }
+    ctx.restore();
   }
 
   function sparkPos(s) {
-    var p = tilePixel(s);
-    if (window.VFX) VFX.burst(cv, p.x + geom.cell / 2, p.y + geom.cell / 2, { count: 14, speed: 2.2, colors: ['#ffd166', '#7ee787', '#5ec9f0'] });
+    // VFX.burst는 캔버스 "화면에 보이는" 좌표(getBoundingClientRect 기준)를
+    // 받으므로, 보드 좌표(tilePixel)를 카메라 변환까지 거친 화면 좌표로
+    // 바꿔서 넘겨야 확대/이동한 상태에서도 터지는 위치가 타일과 맞는다.
+    var p = tilePixel(s), sp = worldToScreen(p.x + geom.cell / 2, p.y + geom.cell / 2);
+    if (window.VFX) VFX.burst(cv, sp.x, sp.y, { count: 14, speed: 2.2, colors: ['#ffd166', '#7ee787', '#5ec9f0'] });
   }
   function celebrate() {
     var r = cv.getBoundingClientRect();
@@ -377,29 +411,67 @@
     }
     return -1;
   }
-  // #boardWrap은 보드가 화면보다 크면 스크롤도 할 수 있어야 하므로(overflow:auto)
-  // touchstart/touchmove는 막지 않고, touchend에서만 "시작 지점에서 많이 안
-  // 움직였을 때만 탭으로 처리"해서 스크롤 동작과 탭을 구분한다.
-  var touchStart = null;
+  // 손가락 1개 = 끌기(팬), 2개 = 확대/축소(핀치) — balldraw.html(구슬 추첨)
+  // 에서 실기 확인된 패턴 그대로. 손가락 1개를 움직이지 않고 뗐을 때만
+  // "탭"(타일 선택)으로 처리해서 끌기/탭을 구분한다.
+  var camTouch = null, tapCandidate = null, tapMoved = false;
   cv.addEventListener('touchstart', function (e) {
-    var t = e.touches[0]; touchStart = { x: t.clientX, y: t.clientY };
+    var pts = [], i;
+    for (i = 0; i < e.touches.length; i++) pts.push(canvasPos(e.touches[i].clientX, e.touches[i].clientY));
+    tapMoved = false;
+    if (pts.length === 1) {
+      tapCandidate = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      camTouch = { mode: 'pan', lastX: pts[0].x, lastY: pts[0].y };
+    } else if (pts.length >= 2) {
+      tapCandidate = null;
+      var dx = pts[1].x - pts[0].x, dy = pts[1].y - pts[0].y;
+      camTouch = { mode: 'pinch', lastDist: Math.sqrt(dx * dx + dy * dy), lastMidX: (pts[0].x + pts[1].x) / 2, lastMidY: (pts[0].y + pts[1].y) / 2 };
+    }
+  }, false);
+  cv.addEventListener('touchmove', function (e) {
+    if (!camTouch) return;
+    e.preventDefault();
+    var pts = [], i;
+    for (i = 0; i < e.touches.length; i++) pts.push(canvasPos(e.touches[i].clientX, e.touches[i].clientY));
+    if (pts.length >= 2) {
+      var ddx = pts[1].x - pts[0].x, ddy = pts[1].y - pts[0].y;
+      var dist = Math.sqrt(ddx * ddx + ddy * ddy);
+      var midX = (pts[0].x + pts[1].x) / 2, midY = (pts[0].y + pts[1].y) / 2;
+      if (camTouch.mode !== 'pinch') { camTouch = { mode: 'pinch', lastDist: dist, lastMidX: midX, lastMidY: midY }; return; }
+      var worldBefore = screenToWorld(camTouch.lastMidX, camTouch.lastMidY);
+      if (camTouch.lastDist > 10) setZoom(zoom * (dist / camTouch.lastDist));
+      camX = worldBefore.x - (midX - cv.width / 2) / zoom;
+      camY = worldBefore.y - (midY - cv.height / 2) / zoom;
+      camTouch.lastDist = dist; camTouch.lastMidX = midX; camTouch.lastMidY = midY;
+      tapMoved = true; tapCandidate = null;
+      render();
+    } else if (pts.length === 1) {
+      if (camTouch.mode !== 'pan') { camTouch = { mode: 'pan', lastX: pts[0].x, lastY: pts[0].y }; return; }
+      var mdx = pts[0].x - camTouch.lastX, mdy = pts[0].y - camTouch.lastY;
+      if (Math.abs(mdx) > 8 || Math.abs(mdy) > 8) { tapMoved = true; tapCandidate = null; }
+      camX -= mdx / zoom; camY -= mdy / zoom;
+      camTouch.lastX = pts[0].x; camTouch.lastY = pts[0].y;
+      render();
+    }
   }, false);
   cv.addEventListener('touchend', function (e) {
-    var t = e.changedTouches[0], moved = false;
-    if (touchStart) {
-      var dx = t.clientX - touchStart.x, dy = t.clientY - touchStart.y;
-      moved = (dx * dx + dy * dy) > 100; // 10px 넘게 움직이면 스크롤로 보고 탭 무시
+    if (!tapMoved && tapCandidate) {
+      var pos = canvasPos(tapCandidate.x, tapCandidate.y), w = screenToWorld(pos.x, pos.y), i = hitTest(w.x, w.y);
+      if (i >= 0) { e.preventDefault(); tap(i); }
     }
-    touchStart = null;
-    if (moved) return;
-    e.preventDefault();
-    var pos = canvasPos(t.clientX, t.clientY), i = hitTest(pos.x, pos.y);
-    if (i >= 0) tap(i);
+    var pts = [], j;
+    for (j = 0; j < e.touches.length; j++) pts.push(canvasPos(e.touches[j].clientX, e.touches[j].clientY));
+    if (!pts.length) { camTouch = null; tapCandidate = null; }
+    else if (pts.length === 1) camTouch = { mode: 'pan', lastX: pts[0].x, lastY: pts[0].y };
   }, false);
+  cv.addEventListener('touchcancel', function () { camTouch = null; tapCandidate = null; }, false);
   cv.addEventListener('mouseup', function (e) {
-    var pos = canvasPos(e.clientX, e.clientY), i = hitTest(pos.x, pos.y);
+    var pos = canvasPos(e.clientX, e.clientY), w = screenToWorld(pos.x, pos.y), i = hitTest(w.x, w.y);
     if (i >= 0) tap(i);
   }, false);
+  $('zoomOut').onclick = function () { setZoom(zoom / 1.2); render(); };
+  $('zoomIn').onclick = function () { setZoom(zoom * 1.2); render(); };
+  $('zoomReset').onclick = function () { resetCam(); render(); };
 
   function newGame(idx) {
     curBoard = idx;
@@ -416,6 +488,7 @@
     setMsg(''); $('msg').style.color = '#c33';
     computeBlocked();
     computeGeom();
+    resetCam();
     render();
     updateStats();
     startTimer();
@@ -445,8 +518,10 @@
   };
   $('newBtn').onclick = function () { newGame(curBoard); };
   $('boardsel').onchange = function () { newGame(parseInt(this.value, 10)); };
-  window.addEventListener('resize', function () { computeGeom(); render(); }, false);
-  window.addEventListener('orientationchange', function () { computeGeom(); render(); }, false);
+  // 화면 크기/회전이 바뀌면 타일 크기(cell) 기준 자체가 달라지므로, 확대/
+  // 이동 상태를 그대로 두면 엉뚱한 곳을 보게 돼서 카메라도 같이 리셋한다.
+  window.addEventListener('resize', function () { computeGeom(); resetCam(); render(); }, false);
+  window.addEventListener('orientationchange', function () { computeGeom(); resetCam(); render(); }, false);
 
   loadBoards(function () {
     buildSelect();
