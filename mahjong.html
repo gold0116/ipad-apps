@@ -51,7 +51,6 @@
 <script>
 (function () {
   function $(i) { return document.getElementById(i); }
-  function elFor(idx) { return document.querySelector('#board [data-i="' + idx + '"]'); }
   function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
 
   // ---- 타일 종류 42개: 만/통/삭 수패(1~9×3종) + 바람 4 + 삼원패 3 + 꽃 4 + 계절 4
@@ -218,25 +217,55 @@
     return { x: (s.x - geom.minX) * geom.half - s.z * geom.zpix, y: (s.y - geom.minY) * geom.half - s.z * geom.zpix };
   }
 
-  function render() {
-    var html = '';
-    for (var i = 0; i < stones.length; i++) {
-      var s = stones[i]; if (s.removed) continue;
-      var p = tilePixel(s), k = KIND[s.v];
-      var cls = 'mj ' + k.cls + (s.blocked ? ' blocked' : '') + (i === selIdx ? ' sel' : '');
-      var inner = k.shape ? pipHTML(k.n, k.shape) : k.label;
-      var bgStyle = k.bg ? ';background:' + k.bg : '';
-      // 한자(바람/삼원/꽃/계절)는 점 패턴과 달리 글자 자체가 타일 대부분을
-      // 채워야 메인 메뉴 아이콘(🀄)만큼 크고 또렷해 보인다는 피드백으로 키움
-      // (점 패턴 타일은 font-size를 안 써서 이 비율과 무관).
-      var fontPct = k.shape ? 0.34 : 0.62;
-      html += '<div class="' + cls + '" data-i="' + i + '" style="left:' + p.x + 'px;top:' + p.y + 'px;width:' + geom.cell + 'px;height:' + geom.cell + 'px;font-size:' + Math.floor(geom.cell * fontPct) + 'px;z-index:' + (s.z * 1000 + i) + bgStyle + '">' + inner + '</div>';
+  // ---- 메모리/속도: 탭마다 보드 전체를 innerHTML로 다시 그리지 않는다 ----
+  // 이전엔 선택 한 번에도 최대 144개 타일(+점 패턴 타일마다 최대 9개씩 붙는
+  // <span> 수백 개)을 통째로 destroy/재생성하고 onclick도 매번 다시 묶었는데,
+  // iPad 2 실기에서 이게 너무 느려서(테두리 표시가 한참 걸림) 메인 스레드가
+  // 오래 막히고, 결국 iOS Safari가 "응답 없음"으로 보고 페이지를 새로고침
+  // 해버리는 문제가 있었다(사용자 실기 리포트). 타일 DOM은 보드 하나당 딱
+  // 한 번만 만들고(buildBoard), 그 뒤로는 바뀐 타일의 class/내용만 건드린다
+  // (그림판 캔버스 복사 크래시와 같은 교훈 — "통째로 다시 만들지 말고 바뀐
+  // 부분만 직접 그린다").
+  function applyClasses(s) {
+    if (!s.el) return;
+    var cls = 'mj ' + KIND[s.v].cls;
+    if (s.blocked) cls += ' blocked';
+    if (s.idx === selIdx) cls += ' sel';
+    if (s.hintOn) cls += ' hint';
+    s.el.className = cls;
+  }
+  function applyTileContent(s) {
+    if (!s.el) return;
+    var k = KIND[s.v];
+    // 한자(바람/삼원/꽃/계절)는 점 패턴과 달리 글자 자체가 타일 대부분을
+    // 채워야 메인 메뉴 아이콘(🀄)만큼 크고 또렷해 보인다는 피드백으로 키움
+    // (점 패턴 타일은 font-size를 안 써서 이 비율과 무관).
+    s.el.innerHTML = k.shape ? pipHTML(k.n, k.shape) : k.label;
+    s.el.style.fontSize = Math.floor(geom.cell * (k.shape ? 0.34 : 0.62)) + 'px';
+    s.el.style.background = k.bg || '';
+    applyClasses(s);
+  }
+  function removeTileEl(s) {
+    if (s.el) { if (s.el.parentNode) s.el.parentNode.removeChild(s.el); s.el = null; }
+  }
+  function refreshBlockedClasses() {
+    for (var i = 0; i < stones.length; i++) { var s = stones[i]; if (!s.removed) applyClasses(s); }
+  }
+  // 보드를 통째로 (다시) 만드는 건 새 게임 시작/화면 회전·크기 변경 때만 한다.
+  function buildBoard() {
+    var board = $('board'), frag = document.createDocumentFragment(), i;
+    board.innerHTML = '';
+    for (i = 0; i < stones.length; i++) {
+      var s = stones[i]; s.idx = i; s.el = null; s.hintOn = false;
+      if (s.removed) continue;
+      var p = tilePixel(s), el = document.createElement('div');
+      el.style.cssText = 'left:' + p.x + 'px;top:' + p.y + 'px;width:' + geom.cell + 'px;height:' + geom.cell + 'px;z-index:' + (s.z * 1000 + i);
+      s.el = el;
+      applyTileContent(s);
+      (function (idx) { el.onclick = function () { tap(idx); }; })(i);
+      frag.appendChild(el);
     }
-    $('board').innerHTML = html;
-    var els = $('board').childNodes;
-    for (var n = 0; n < els.length; n++) {
-      (function (el) { el.onclick = function () { tap(parseInt(this.getAttribute('data-i'), 10)); }; })(els[n]);
-    }
+    board.appendChild(frag);
     updateStats();
   }
 
@@ -303,25 +332,26 @@
   function tap(i) {
     var s = stones[i];
     if (!s || s.removed) return;
-    if (s.blocked) { SFX.play('mismatch'); var el = elFor(i); if (el && window.VFX) VFX.shake(el); return; }
-    if (selIdx === i) { selIdx = -1; SFX.play('click'); render(); return; }
-    if (selIdx < 0) { selIdx = i; SFX.play('click'); render(); return; }
+    if (s.blocked) { SFX.play('mismatch'); if (s.el && window.VFX) VFX.shake(s.el); return; }
+    if (selIdx === i) { selIdx = -1; SFX.play('click'); applyClasses(s); return; }
+    if (selIdx < 0) { selIdx = i; SFX.play('click'); applyClasses(s); return; }
     var a = stones[selIdx];
     if (kindsMatch(a.v, s.v)) {
       sparkPos(a); sparkPos(s);
       a.removed = true; s.removed = true;
       matches++; selIdx = -1;
       SFX.play('match');
+      removeTileEl(a); removeTileEl(s);
       computeBlocked();
-      render();
+      refreshBlockedClasses();
+      updateStats();
       checkEnd();
     } else {
       SFX.play('mismatch');
-      var e1 = elFor(selIdx), e2 = elFor(i);
-      if (e1 && window.VFX) VFX.shake(e1);
-      if (e2 && window.VFX) VFX.shake(e2);
+      if (a.el && window.VFX) VFX.shake(a.el);
+      if (s.el && window.VFX) VFX.shake(s.el);
       selIdx = i; // 바로 새 선택으로 이어서 다시 시도하기 쉽게
-      render();
+      applyClasses(a); applyClasses(s);
     }
   }
 
@@ -331,13 +361,13 @@
     var pool = shuffle(buildPool());
     stones = [];
     for (var i = 0; i < places.length; i++) {
-      stones.push({ z: places[i][0], x: places[i][1], y: places[i][2], v: pool[i], removed: false, blocked: false });
+      stones.push({ z: places[i][0], x: places[i][1], y: places[i][2], v: pool[i], removed: false, blocked: false, el: null, idx: i, hintOn: false });
     }
     selIdx = -1; matches = 0; elapsed = 0;
     setMsg(''); $('msg').style.color = '#c33';
     computeBlocked();
     computeGeom();
-    render();
+    buildBoard();
     startTimer();
   }
 
@@ -345,10 +375,10 @@
     var pair = findFreePair();
     if (!pair) { setMsg('지금은 짝 지을 수 있는 타일이 없어요 — 다시 섞기를 눌러보세요'); return; }
     SFX.play('hint');
-    var e1 = elFor(pair[0]), e2 = elFor(pair[1]);
-    if (e1) e1.className += ' hint';
-    if (e2) e2.className += ' hint';
-    setTimeout(render, 900);
+    var s1 = stones[pair[0]], s2 = stones[pair[1]];
+    s1.hintOn = true; s2.hintOn = true;
+    applyClasses(s1); applyClasses(s2);
+    setTimeout(function () { s1.hintOn = false; s2.hintOn = false; applyClasses(s1); applyClasses(s2); }, 900);
   };
   $('shuffleBtn').onclick = function () {
     var remainIdx = [], i;
@@ -360,13 +390,13 @@
     selIdx = -1;
     computeBlocked();
     SFX.play('shuffle');
-    render();
+    for (i = 0; i < remainIdx.length; i++) applyTileContent(stones[remainIdx[i]]);
     checkEnd();
   };
   $('newBtn').onclick = function () { newGame(curBoard); };
   $('boardsel').onchange = function () { newGame(parseInt(this.value, 10)); };
-  window.addEventListener('resize', function () { computeGeom(); render(); }, false);
-  window.addEventListener('orientationchange', function () { computeGeom(); render(); }, false);
+  window.addEventListener('resize', function () { computeGeom(); buildBoard(); }, false);
+  window.addEventListener('orientationchange', function () { computeGeom(); buildBoard(); }, false);
 
   loadBoards(function () {
     buildSelect();
@@ -375,7 +405,7 @@
 })();
 </script>
 <script src="sound.js?v=51"></script>
-<script src="vfx.js?v=2"></script>
+<script src="vfx.js?v=3"></script>
 <script>SFX.attachBgm();</script>
 </body>
 </html>

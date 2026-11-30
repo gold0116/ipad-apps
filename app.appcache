@@ -1,11 +1,11 @@
 CACHE MANIFEST
-# v141 2026-11-30
+# v142 2026-11-30
 
 version.js?v=1
 emoji.js?v=16
 sound.js?v=51
 touchfx.js?v=3
-vfx.js?v=2
+vfx.js?v=3
 vendor/webaudiofont/WebAudioFontPlayer.js?v=1
 vendor/webaudiofont/0000_JCLive_sf2_file.js
 vendor/webaudiofont/0040_Aspirin_sf2_file.js

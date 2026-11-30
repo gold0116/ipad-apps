@@ -21,8 +21,14 @@
 // 쓸 것. 이 모듈은 지뢰찾기/짝맞추기/두더지 잡기처럼 사용자 입력이 있을
 // 때만 다시 그리는(자기 rAF 루프가 없는) 게임에만 쓰기로 한다.
 (function () {
-  var ov, octx, particles = [], flash = null;
+  var ov, octx, particles = [], flash = null, looping = false;
 
+  // 파티클/플래시가 하나도 없을 때도 이 오버레이의 requestAnimationFrame
+  // 루프가 영원히 돌면, position:fixed 풀스크린 캔버스를 매 프레임 계속
+  // 합성(compositing)하게 돼서 iPad 2처럼 약한 기기에서 배터리/CPU를 공짜로
+  // 태움 — 지뢰찾기/짝맞추기/두더지잡기/마작처럼 이 모듈을 쓰는 모든 페이지가
+  // 평소엔 거의 항상 "할 게 없는" 상태이므로, 그릴 게 없으면 루프를 멈추고
+  // burst()/flashEl()이 다시 호출될 때만 깨운다(그릴 게 남아있는 동안만 돈다).
   function ensureOverlay() {
     if (ov) return;
     ov = document.createElement('canvas');
@@ -41,35 +47,43 @@
     window.addEventListener('resize', sync, false);
     window.addEventListener('orientationchange', sync, false);
     sync();
-
-    function render() {
-      var w = window.innerWidth, h = window.innerHeight, i, p;
-      octx.clearRect(0, 0, w, h);
-      if (flash) {
-        flash.life -= 0.07;
-        if (flash.life <= 0) flash = null;
-        else {
-          octx.fillStyle = 'rgba(' + flash.c + ',' + (flash.life * 0.4) + ')';
-          octx.fillRect(flash.x, flash.y, flash.w, flash.h);
-        }
+  }
+  function render() {
+    var w = window.innerWidth, h = window.innerHeight, i, p;
+    octx.clearRect(0, 0, w, h);
+    if (flash) {
+      flash.life -= 0.07;
+      if (flash.life <= 0) flash = null;
+      else {
+        octx.fillStyle = 'rgba(' + flash.c + ',' + (flash.life * 0.4) + ')';
+        octx.fillRect(flash.x, flash.y, flash.w, flash.h);
       }
-      for (i = particles.length - 1; i >= 0; i--) {
-        p = particles[i];
-        p.x += p.vx; p.y += p.vy; p.vx *= 0.94; p.vy *= 0.94; p.life -= p.decay;
-        if (p.life <= 0) { particles.splice(i, 1); continue; }
-        octx.globalAlpha = Math.max(0, p.life);
-        octx.fillStyle = p.c;
-        octx.beginPath(); octx.arc(p.x, p.y, p.r, 0, Math.PI * 2); octx.fill();
-      }
-      octx.globalAlpha = 1;
-      window.requestAnimationFrame(render);
     }
+    for (i = particles.length - 1; i >= 0; i--) {
+      p = particles[i];
+      p.x += p.vx; p.y += p.vy; p.vx *= 0.94; p.vy *= 0.94; p.life -= p.decay;
+      if (p.life <= 0) { particles.splice(i, 1); continue; }
+      octx.globalAlpha = Math.max(0, p.life);
+      octx.fillStyle = p.c;
+      octx.beginPath(); octx.arc(p.x, p.y, p.r, 0, Math.PI * 2); octx.fill();
+    }
+    octx.globalAlpha = 1;
+    if (particles.length || flash) {
+      window.requestAnimationFrame(render);
+    } else {
+      looping = false; // 더 그릴 게 없으면 멈춤 — 다음 burst/flash가 다시 깨움
+    }
+  }
+  function ensureLoop() {
+    if (looping) return;
+    looping = true;
     window.requestAnimationFrame(render);
   }
 
   function burst(el, localX, localY, opts) {
     opts = opts || {};
     ensureOverlay();
+    ensureLoop();
     var r = el.getBoundingClientRect(), x = r.left + localX, y = r.top + localY;
     var n = opts.count || 16, colors = opts.colors || ['#ffd166', '#7ee787', '#5ec9f0', '#e5484d'];
     for (var i = 0; i < n; i++) {
@@ -89,6 +103,7 @@
 
   function flashEl(el, color) {
     ensureOverlay();
+    ensureLoop();
     var r = el.getBoundingClientRect();
     flash = { c: color || '255,255,255', life: 1, x: r.left, y: r.top, w: r.width, h: r.height };
   }
