@@ -3,6 +3,44 @@
 > 다음 세션 시작할 때 이 문서부터 읽으면 맥락 복구에 도움 됩니다.
 > 지켜야 할 "규칙"은 여기가 아니라 `CLAUDE.md`에 있습니다.
 
+## 2026-11-30 세션 요약 (백업/복원: Firebase 데이터베이스 보안 비밀 대신 이메일 로그인 적용)
+
+사용자 피드백: "ipad apps 백업/복원을 위한 firebase 계정에 db secret 이용 대신
+firebase authentication을 적용하는게 좋다고 해서 이메일 방식 로그인 추가했어" —
+Firebase 콘솔 쪽에서 이메일/비밀번호 로그인(Authentication)을 이미 켜 둔 상태로,
+`backup.html`도 그걸 쓰게 바꿔달라는 요청(apiKey/databaseURL/projectId/UID를
+직접 줌).
+
+- **`backup.html` 5번 섹션("Firebase로 백업/복원")**: "보안 비밀(Secret)" 입력칸을
+  없애고 이메일/비밀번호 로그인 UI(이메일·비밀번호 입력, 로그인/로그아웃 버튼,
+  로그인 상태 표시줄)로 교체. SDK 없이(iPad 2 구형 WebKit 호환 위해 이 저장소
+  전체가 쓰는 방식 그대로) `XMLHttpRequest`로 Identity Toolkit REST API를 직접
+  호출:
+  - 로그인: `identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=API_KEY`
+  - 토큰 갱신: `securetoken.googleapis.com/v1/token?key=API_KEY` (refresh_token)
+  - Realtime Database REST 호출(`toFb`/`fromFb`)은 기존처럼 `?auth=...`를 쓰되,
+    DB 비밀 대신 로그인으로 받은 idToken을 넣음(만료되면 refreshToken으로 자동
+    갱신, 비밀번호는 다시 안 물어봄).
+  - apiKey(`AIzaSyBufyiXqR...`)와 기본 Realtime Database 주소
+    (`mywork-memo-01-default-rtdb.asia-southeast1.firebasedatabase.app`)는
+    코드에 상수로 넣음(Firebase apiKey는 비밀이 아니라 프로젝트 식별자라 괜찮음 —
+    실제 접근 제어는 로그인 + 데이터베이스 규칙 쪽이 함).
+  - idToken/refreshToken은 `_fbIdToken`/`_fbIdTokenExp`/`_fbRefreshToken`(밑줄로
+    시작 — `readAll()`이 백업 대상에서 자동으로 뺌)에 저장, 이메일은 `fbEmail`
+    키로 저장하되 역시 백업 제외 목록에 추가(비밀번호는 저장 안 함).
+- Playwright로 확인(iPad 2 실기 확인 전): 페이지 로드 시 JS 에러 없음, 로그인
+  전엔 로그인 UI 보이고 "백업 올리기" 누르면 "먼저 로그인하세요" 안내, 실제
+  Identity Toolkit에 틀린 비밀번호로 로그인 시도하면 `INVALID_LOGIN_CREDENTIALS`
+  오류가 그대로 화면에 표시됨(엔드포인트가 살아있고 이메일 로그인이 켜져 있음을
+  확인), localStorage에 로그인된 상태를 흉내 내면 "로그인됨: ..." 표시로 바뀌고
+  로그인 UI는 숨겨짐, "백업 텍스트 만들기"로 만든 백업에 로그인 토큰/이메일이
+  섞여 들어가지 않음(제외 목록 정상 동작).
+- app.appcache v132→v133, version.js 0.6.3→0.6.4.
+- **실기 확인 전**: 실제 올바른 이메일/비밀번호로 로그인→백업 올리기→다른
+  기기(또는 로그아웃 후 재로그인)에서 불러오기까지 왕복 확인은 아직 안 함.
+  다음 세션 시작하면 사용자에게 iPad 2(또는 평소 쓰던 기기)에서 실제 로그인
+  →백업 올리기/불러오기가 끝까지 되는지 먼저 물어볼 것.
+
 ## 2026-11-28 세션 요약 (보류: "홈 화면 바로가기" 저장소 분리 문제 — Firebase 인앱 불러오기는 나중에)
 
 바로 전 항목에서 추정만 해뒀던 것을 사용자가 실기로 직접 확인함: 홈 화면
