@@ -8,6 +8,10 @@
 <link rel="stylesheet" href="style.css?v=16">
 <style>
   body { -webkit-user-select: none; user-select: none; }
+  /* 이 페이지는 다른 게임보다 가로로 꽉 채워 써야(보드가 화면 폭에 딱 맞게)
+     일부 타일이 잘려 보이는 문제가 없어서, 공용 .wrap의 좌우 여백(16px씩)만
+     이 페이지에서 줄임(위아래 여백은 그대로 둠). */
+  .wrap { padding-left: 6px; padding-right: 6px; }
   #boardsel { width: 100%; font-size: 16px; padding: 10px; border: 1px solid #ccc; border-radius: 10px; margin-bottom: 8px; }
   #stats { text-align: center; font-size: 15px; color: #666; margin: 2px 0 8px; }
   #stats b { color: #222; }
@@ -184,7 +188,10 @@
       if (p[0] > maxZ) maxZ = p[0];
     }
     var spanX = (maxX - minX) / 2 + 1, spanY = (maxY - minY) / 2 + 1;
-    var availW = Math.min(window.innerWidth - 24, 920);
+    // 위에서 .wrap 좌우 여백을 6px씩(총 12px)으로 줄였으니 그에 맞춰 계산
+    // (예전엔 실제 여백이 32px인데 24px로 계산해서, 보드가 실제 여백보다
+    // 살짝 더 크게 잡혀 일부 타일이 화면 밖으로 잘려 보였음).
+    var availW = Math.min(window.innerWidth - 14, 920);
     var availH = Math.max(window.innerHeight - 260, 220);
     var cell = Math.floor(Math.min(availW / spanX, availH / spanY));
     if (cell > 46) cell = 46; if (cell < 16) cell = 16;
@@ -243,20 +250,31 @@
       ctx.fillText(k.label, p.x + c / 2, p.y + c / 2 + 1);
     }
     if (s.blocked) { ctx.fillStyle = 'rgba(20,20,10,.32)'; roundRect(p.x, p.y, c, c, 5); ctx.fill(); }
-    if (s.idx === selIdx || s.hintOn) {
-      ctx.strokeStyle = s.idx === selIdx ? '#2f6fed' : '#ffb23e';
-      ctx.lineWidth = 3;
-      roundRect(p.x + 1.5, p.y + 1.5, c - 3, c - 3, 4); ctx.stroke();
-    }
+  }
+  // 선택/힌트 테두리는 타일 "안쪽"이 아니라 바깥쪽으로 둘러서 그림(그림
+  // 내용을 가리면 안 된다는 피드백) — 그리고 drawTile() 안이 아니라 모든
+  // 타일을 다 그린 뒤 맨 마지막에 그려서, 바로 옆/위에 쌓인 다른 타일한테
+  // 가려지지 않고 항상 맨 위에 또렷하게 보이게 함(실기에서 "테두리가 잘 안
+  // 보인다"는 피드백으로 두께도 3px→5px로 키움).
+  function drawRing(s, color) {
+    var p = tilePixel(s), c = geom.cell, ow = 5;
+    ctx.strokeStyle = color; ctx.lineWidth = ow;
+    roundRect(p.x - ow, p.y - ow, c + ow * 2, c + ow * 2, 7); ctx.stroke();
   }
   // 캔버스를 매번 통째로 지우고(없어진 타일은 건너뛰고) 다시 그린다 — DOM이
   // 전혀 없으니 아무리 자주 불러도(선택/매칭/힌트/보드 전환 전부) 쌓이는
   // 노드가 없다. 그림판 되돌리기와 같은 원리(사용자 아이디어).
   function render() {
     ctx.clearRect(0, 0, cv.width, cv.height);
-    for (var k = 0; k < drawOrder.length; k++) {
-      var s = stones[drawOrder[k]];
+    var k, s;
+    for (k = 0; k < drawOrder.length; k++) {
+      s = stones[drawOrder[k]];
       if (!s.removed) drawTile(s);
+    }
+    for (k = 0; k < stones.length; k++) {
+      s = stones[k]; if (s.removed) continue;
+      if (s.idx === selIdx) drawRing(s, '#2f6fed');
+      else if (s.hintOn) drawRing(s, '#ffb23e');
     }
   }
 
