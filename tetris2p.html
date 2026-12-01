@@ -19,9 +19,12 @@
   .side .head b { color: #2f6fed; }
   .boardRow { display: -webkit-flex; display: flex; -webkit-flex-direction: row; flex-direction: row; }
   .boardRow canvas.board { background: #14161c; border-radius: 6px; }
+  .boardWrap { position: relative; }
+  .atkFlash { display: none; position: absolute; top: 50%; left: 0; right: 0; -webkit-transform: translateY(-50%); transform: translateY(-50%); text-align: center; font-size: 24px; font-weight: bold; color: #fff; text-shadow: 0 0 6px #000, 0 0 14px #e5484d; pointer-events: none; }
   .mini { margin-left: 6px; display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; -webkit-align-items: center; align-items: center; }
   .mini canvas { background: #14161c; border-radius: 4px; }
   .mini .lb { color: #888; font-size: 10px; margin-top: 2px; }
+  .atkBadge { display: none; margin-top: 8px; font-size: 11px; font-weight: bold; color: #fff; background: #b5302f; border-radius: 10px; padding: 3px 7px; text-align: center; white-space: nowrap; }
   .side .pad { width: 100%; text-align: center; margin-top: 4px; }
   .side .pad .btn { width: 18%; padding: 8px 0; font-size: 14px; margin: 2px 0.4%; border-radius: 8px; }
 </style>
@@ -39,8 +42,11 @@
     <div class="side">
       <div class="head">P1 · 점수 <b id="sc1">0</b> · 줄 <b id="ln1">0</b> · Lv<b id="lv1">1</b> · 최고 <b id="best1">0</b></div>
       <div class="boardRow">
-        <canvas class="board" id="cv1" width="300" height="600"></canvas>
-        <div class="mini"><canvas id="nx1" width="72" height="72"></canvas><span class="lb">다음</span></div>
+        <div class="boardWrap">
+          <canvas class="board" id="cv1" width="300" height="600"></canvas>
+          <div class="atkFlash" id="flash1"></div>
+        </div>
+        <div class="mini"><canvas id="nx1" width="72" height="72"></canvas><span class="lb">다음</span><div class="atkBadge" id="atk1"></div></div>
       </div>
       <div class="pad">
         <button class="btn" id="p1l">◀</button><button class="btn" id="p1r">▶</button><button class="btn" id="p1d">▼</button><button class="btn" id="p1s">회전</button><button class="btn gray" id="p1h">낙하</button>
@@ -49,15 +55,18 @@
     <div class="side">
       <div class="head">P2 · 점수 <b id="sc2">0</b> · 줄 <b id="ln2">0</b> · Lv<b id="lv2">1</b> · 최고 <b id="best2">0</b></div>
       <div class="boardRow">
-        <canvas class="board" id="cv2" width="300" height="600"></canvas>
-        <div class="mini"><canvas id="nx2" width="72" height="72"></canvas><span class="lb">다음</span></div>
+        <div class="boardWrap">
+          <canvas class="board" id="cv2" width="300" height="600"></canvas>
+          <div class="atkFlash" id="flash2"></div>
+        </div>
+        <div class="mini"><canvas id="nx2" width="72" height="72"></canvas><span class="lb">다음</span><div class="atkBadge" id="atk2"></div></div>
       </div>
       <div class="pad">
         <button class="btn" id="p2l">◀</button><button class="btn" id="p2r">▶</button><button class="btn" id="p2d">▼</button><button class="btn" id="p2s">회전</button><button class="btn gray" id="p2h">낙하</button>
       </div>
     </div>
   </div>
-  <div id="msg" style="text-align:center;font-size:13px;color:#777;margin-top:6px">각자 자기 보드를 짚어서 좌우로 스와이프=이동, 탭=회전, 아래로 휙=즉시 낙하(버튼도 그대로 사용 가능)<br>2줄 이상 동시에 없애면 상대방 보드 아래에 방해 줄이 쌓여요. 먼저 꽉 차서 게임 오버되면 패배!</div>
+  <div id="msg" style="text-align:center;font-size:13px;color:#777;margin-top:6px">각자 자기 보드를 짚어서 좌우로 스와이프=이동, 탭=회전, 아래로 휙=즉시 낙하(버튼도 그대로 사용 가능)<br>2줄 이상 동시에 없애면 상대방에게 방해 줄 공격! 공격은 상대가 다음 블록을 놓을 때 바닥에서 올라와요(대기 중인 줄 수는 옆에 배지로 표시).<br>공격이 오기 전에 내가 먼저 줄을 지우면 그만큼 상쇄돼요(상쇄하고 남은 만큼만 상대에게 다시 전달). 먼저 꽉 차서 게임 오버되면 패배!</div>
 </div>
 <script src="sound.js?v=51"></script>
 <script>
@@ -100,6 +109,7 @@
     this.cv = $('cv' + side); this.ctx = this.cv.getContext('2d');
     this.nx = $('nx' + side); this.nctx = this.nx.getContext('2d');
     this.elSc = $('sc' + side); this.elLn = $('ln' + side); this.elLv = $('lv' + side); this.elBest = $('best' + side);
+    this.elAtk = $('atk' + side); this.elFlash = $('flash' + side); this.flashTimer = null;
     this.board = emptyBoard(); this.cur = null; this.nextId = 0; this.bag = [];
     this.score = 0; this.lines = 0; this.level = 1; this.dropMs = 800;
     this.timer = null; this.state = 'ready'; this.garbageQueue = 0; this.opp = null;
@@ -129,7 +139,39 @@
   Game.prototype.reset = function () {
     this.board = emptyBoard(); this.bag = []; this.score = 0; this.lines = 0; this.level = 1; this.dropMs = 800;
     this.garbageQueue = 0; this.state = 'run';
-    this.nextId = this.nextFromBag(); this.spawn(); this.schedule(); this.updateInfo(); this.draw();
+    clearTimeout(this.flashTimer); this.elFlash.style.display = 'none';
+    this.nextId = this.nextFromBag(); this.spawn(); this.schedule(); this.updateInfo(); this.updateAttackBadge(); this.draw();
+  };
+  // 상대에게 공격을 보내기 전에, 내가 이미 맞을 예정이던 공격부터 먼저
+  // 상쇄한다(흔한 대전 테트리스의 "상쇄" 규칙) — 예를 들어 내가 3줄 공격을
+  // 기다리고 있는데 때마침 내가 2줄을 지우면, 그 2줄로 내 쪽 대기 3줄 중
+  // 2줄을 상쇄하고 1줄만 남아서 다음에 올라오며, 상대에게는 아무것도 가지
+  // 않는다. 반대로 내가 더 많이 지웠으면(예: 내 대기 1줄, 내가 4줄 지움)
+  // 1줄을 상쇄하고 남는 3줄만 상대에게 전달된다.
+  Game.prototype.sendAttack = function (n) {
+    if (this.garbageQueue >= n) { this.garbageQueue -= n; n = 0; }
+    else { n -= this.garbageQueue; this.garbageQueue = 0; }
+    this.updateAttackBadge();
+    if (n > 0 && this.opp) {
+      this.opp.garbageQueue += n;
+      this.opp.updateAttackBadge();
+      this.opp.flashAttack(n);
+    }
+  };
+  // 아직 안 맞은 공격 줄 수를 사이드 패널에 작은 배지로 항상 보여줌(큰 수가
+  // 조용히 쌓였다가 갑자기 올라오면 당황스러우니, 올 걸 미리 알 수 있게).
+  Game.prototype.updateAttackBadge = function () {
+    if (this.garbageQueue > 0) { this.elAtk.style.display = 'inline-block'; this.elAtk.textContent = '공격 ' + this.garbageQueue + '줄 대기중'; }
+    else { this.elAtk.style.display = 'none'; }
+  };
+  // 공격을 막 맞았을 때 화면 가운데에 잠깐 크게 보여줘서 눈에 띄게 함(그
+  // 다음부터는 위 배지로만 계속 표시됨).
+  Game.prototype.flashAttack = function (n) {
+    var self = this;
+    this.elFlash.textContent = n + '줄 공격!';
+    this.elFlash.style.display = 'block';
+    clearTimeout(this.flashTimer);
+    this.flashTimer = setTimeout(function () { self.elFlash.style.display = 'none'; }, 900);
   };
   Game.prototype.schedule = function () {
     var self = this;
@@ -165,6 +207,7 @@
   Game.prototype.applyPendingGarbage = function () {
     var n = this.garbageQueue; if (!n) return;
     this.garbageQueue = 0;
+    this.updateAttackBadge();
     for (var i = 0; i < n; i++) {
       var top = this.board[0], hasBlock = false, x;
       for (x = 0; x < COLS; x++) if (top[x]) { hasBlock = true; break; }
@@ -192,7 +235,7 @@
       var nl = Math.floor(this.lines / 10) + 1;
       if (nl !== this.level) { this.level = nl; this.dropMs = Math.max(90, 800 - (this.level - 1) * 70); this.schedule(); }
       var attack = ATTACK_TABLE[cleared];
-      if (attack > 0 && this.opp) this.opp.garbageQueue += attack;
+      if (attack > 0) this.sendAttack(attack);
     }
     this.updateInfo();
     this.applyPendingGarbage();
