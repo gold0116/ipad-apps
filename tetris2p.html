@@ -34,6 +34,12 @@
   .helpBox { background: #fff; border-radius: 12px; padding: 16px 18px; max-width: 86%; max-height: 80%; overflow-y: auto; -webkit-overflow-scrolling: touch; box-shadow: 0 6px 24px rgba(0,0,0,0.3); }
   .helpBox .helpText { font-size: 14px; color: #333; line-height: 1.6; }
   .helpBox .btn { display: block; margin: 12px auto 0; }
+  .helpBox.fbBox { text-align: left; width: 280px; max-width: 90%; }
+  .helpBox.fbBox .fbTitle { font-size: 16px; font-weight: bold; color: #333; margin-bottom: 8px; }
+  .helpBox.fbBox .fbState { font-size: 12px; color: #777; margin-bottom: 8px; }
+  .helpBox.fbBox input { width: 100%; box-sizing: border-box; font-size: 15px; padding: 8px; border: 1px solid #ccc; border-radius: 8px; margin-bottom: 6px; }
+  .helpBox.fbBox .btn { display: block; width: 100%; box-sizing: border-box; margin: 6px 0 0; }
+  .helpBox.fbBox .fbMsg { font-size: 13px; margin-top: 8px; min-height: 16px; }
 </style>
 </head>
 <body>
@@ -78,6 +84,20 @@
   <div class="helpBox">
     <div class="helpText">각자 자기 보드를 짚어서 좌우로 스와이프=이동, 탭=회전, 아래로 휙=즉시 낙하(버튼도 그대로 사용 가능)<br>2줄 이상 동시에 없애면 상대방에게 방해 줄 공격! 공격은 상대가 다음 블록을 놓을 때 바닥에서 올라와요(대기 중인 줄 수는 옆에 배지로 표시).<br>공격이 오기 전에 내가 먼저 줄을 지우면 그만큼 상쇄돼요(상쇄하고 남은 만큼만 상대에게 다시 전달). 먼저 꽉 차서 게임 오버되면 패배!</div>
     <button class="btn" id="helpClose">닫기</button>
+  </div>
+</div>
+<div class="helpModal" id="fbModal">
+  <div class="helpBox fbBox">
+    <div class="fbTitle">Firebase에서 불러오기</div>
+    <div class="fbState" id="fbState">확인 중…</div>
+    <div id="fbLoginBox">
+      <input type="text" id="fbEmail2" placeholder="example@gmail.com" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      <input type="password" id="fbPw2" placeholder="Firebase 로그인 비밀번호" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      <button class="btn" id="fbLoginBtn2">로그인</button>
+    </div>
+    <button class="btn" id="fbLoadBtn" style="display:none">Firebase에서 불러오기</button>
+    <div class="fbMsg" id="fbMsg2"></div>
+    <button class="btn gray" id="fbClose">닫기</button>
   </div>
 </div>
 <script src="sound.js?v=51"></script>
@@ -471,19 +491,17 @@
     if (!sel) return;
     // "소리 켜짐" 버튼(addToggle)이 float:right로 이미 들어가 있으므로, 그
     // 바로 왼쪽에 설정(⚙) 버튼을 먼저 붙인다 — 사용자 요청대로 "소리 켜짐
-    // 버튼 옆"에 오게. 사파리에서 "홈 화면에 추가"로 실행하면(더 큰 화면으로
-    // 시작되지만) localStorage가 일반 사파리와 독립이라 "내 음악" 목록이
-    // 비어 보이는 문제가 있어, 여기서 바로 backup.html의 Firebase 불러오기
-    // 섹션으로 이동해 가져올 수 있게 함. 돌아올 페이지/스크롤 위치는 꼭
-    // 해시(#)로만 넘긴다 — iOS "홈 화면에 추가" 독립 실행 모드에서는 주소에
-    // ?물음표가 하나라도 있는 링크를 누르면 전체화면이 깨지고 일반 사파리로
-    // 튕겨 나가 버리는 오래된 제약이 있어서(해시만 있는 링크는 괜찮음),
-    // ?back= 형태 대신 반드시 #back=...&fb=1 형태로만 넘겨야 함.
-    var gear = document.createElement('a');
+    // 버튼 옆"에 오게. 링크로 backup.html에 보내는 방식은 실기에서 두 번
+    // 다 실패함(쿼리스트링/해시 어느 쪽이든 페이지 이동 자체가 "홈 화면에
+    // 추가" 독립 실행 모드를 깨고 일반 사파리로 튕겨 나감 — 그 순간
+    // localStorage가 다시 사파리 쪽으로 바뀌어 버려서 애초에 의미가 없음.
+    // 2026-11-28 세션에서 이미 한 번 실기로 확인된 바 있는 iOS 플랫폼
+    // 동작, 이번에 같은 걸 재확인한 것뿐). 그래서 페이지 이동을 아예 없애고
+    // Firebase 불러오기 자체를 이 페이지 안 팝업으로 옮김(아래 initFb).
+    var gear = document.createElement('span');
     gear.id = 'settingsBtn';
-    gear.href = 'backup.html#back=' + encodeURIComponent(location.pathname + location.search) + '&fb=1';
     gear.textContent = '⚙';
-    gear.style.cssText = 'float:right;font-size:15px;padding:2px 10px;border:1px solid rgba(255,255,255,.7);border-radius:12px;margin:7px 6px 0 0;color:#fff;text-decoration:none;display:inline-block';
+    gear.style.cssText = 'float:right;font-size:15px;padding:2px 10px;border:1px solid rgba(255,255,255,.7);border-radius:12px;margin:7px 6px 0 0';
     top.appendChild(gear);
     // 그 다음 sel을 넣고 lab을 그 다음에 넣어야(모두 float:right) 화면에는
     // "배경음 [드롭다운] ⚙ 소리켜짐" 순서로 보임.
@@ -526,6 +544,188 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initHelp, false);
   else initHelp();
+})();
+</script>
+<script>
+(function () {
+  // ⚙ 설정 버튼: backup.html로 가는 링크는 실기에서 두 번 다 "홈 화면에
+  // 추가" 독립 실행 모드를 깨고 사파리로 튕겨 나감(2026-11-28 세션에서도
+  // 같은 결론이 나온 적 있는 iOS 플랫폼 동작 — 페이지 이동 자체가 원인이라
+  // 주소를 쿼리스트링/해시 어느 쪽으로 바꿔도 소용없었음). 그래서 페이지
+  // 이동 없이 이 페이지 안에서 바로 Firebase 백업을 불러오는 팝업을 둠.
+  // backup.html의 기존 Firebase REST 로직(이메일 로그인 → idToken →
+  // Realtime Database GET → 키 복호화 → 병합 복원)을 그대로 가져왔다
+  // (파일마다 자체완결하는 이 저장소 관례상 공용 모듈로 빼지 않고 복붙함 —
+  // 다른 게임에도 필요해지면 그때 공용화 검토). "불러오기"는 항상 합치기
+  // (없는 항목만 추가/최고기록은 더 좋은 값)만 하고 덮어쓰기는 지원하지
+  // 않음 — 설정 팝업은 "내 음악 가져오기" 같은 가벼운 동기화 용도라
+  // backup.html의 전체 백업/복원 UI까지 옮겨올 필요는 없다고 판단.
+  var FB_API_KEY = 'AIzaSyBufyiXqR_dUt51GsNOBwuIOvO5ncVimIc';
+  var FB_DEFAULT_URL = 'https://mywork-memo-01-default-rtdb.asia-southeast1.firebasedatabase.app';
+  var FB_PATH = 'ipadAppsBackup';
+  var MIN_BEST = { bestMemory: 1, bestSlide: 1, bestMahjong: 1 }; // 작을수록 좋은 기록
+
+  function $(i) { return document.getElementById(i); }
+  function say(id, t, cls) {
+    var e = $(id); if (!e) return;
+    e.style.color = cls === 'warn' ? '#c33' : cls === 'ok' ? '#1a7f3c' : '#777';
+    e.textContent = t;
+  }
+  function fbAuth() {
+    var a = {};
+    try {
+      a.idToken = localStorage.getItem('_fbIdToken') || '';
+      a.exp = parseInt(localStorage.getItem('_fbIdTokenExp'), 10) || 0;
+      a.refreshToken = localStorage.getItem('_fbRefreshToken') || '';
+      a.email = localStorage.getItem('fbEmail') || '';
+    } catch (e) {}
+    return a;
+  }
+  function fbSaveAuth(a) {
+    try {
+      if (a.idToken != null) localStorage.setItem('_fbIdToken', a.idToken);
+      if (a.exp != null) localStorage.setItem('_fbIdTokenExp', String(a.exp));
+      if (a.refreshToken != null) localStorage.setItem('_fbRefreshToken', a.refreshToken);
+      if (a.email != null) localStorage.setItem('fbEmail', a.email);
+    } catch (e) {}
+  }
+  function fbPost(url, bodyObj, cb) {
+    var x = new XMLHttpRequest();
+    x.open('POST', url, true);
+    x.setRequestHeader('Content-Type', 'application/json');
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      var res; try { res = JSON.parse(x.responseText); } catch (e) { res = null; }
+      if (x.status >= 200 && x.status < 300 && res) cb(null, res);
+      else cb((res && res.error && (res.error.message || res.error)) || ('상태 ' + x.status), null);
+    };
+    x.onerror = function () { cb('네트워크 오류', null); };
+    try { x.send(JSON.stringify(bodyObj)); } catch (e) { cb(String(e.message || e), null); }
+  }
+  function fbRefresh(cb) {
+    var a = fbAuth();
+    if (!a.refreshToken) { cb('login_required'); return; }
+    fbPost('https://securetoken.googleapis.com/v1/token?key=' + FB_API_KEY,
+      { grant_type: 'refresh_token', refresh_token: a.refreshToken },
+      function (err, res) {
+        if (err) { cb(err); return; }
+        fbSaveAuth({ idToken: res.id_token, exp: new Date().getTime() + (parseInt(res.expires_in, 10) || 3600) * 1000 - 60000, refreshToken: res.refresh_token });
+        cb(null, res.id_token);
+      });
+  }
+  function fbEnsureToken(cb) {
+    var a = fbAuth();
+    if (!a.refreshToken) { cb('login_required'); return; }
+    if (a.idToken && a.exp > new Date().getTime()) { cb(null, a.idToken); return; }
+    fbRefresh(cb);
+  }
+  function fbDecodeKey(k) { return k.replace(/~([0-9a-f]{2})/gi, function (_, h) { return String.fromCharCode(parseInt(h, 16)); }); }
+  function fbDecodeBackupText(text) {
+    var o = JSON.parse(text), dec = {}, k;
+    for (k in o.data) if (o.data.hasOwnProperty(k)) dec[fbDecodeKey(k)] = o.data[k];
+    o.data = dec;
+    return JSON.stringify(o);
+  }
+  function parseBackup(txt) {
+    var o;
+    try { o = JSON.parse(txt); } catch (e) { return null; }
+    if (!o || o.app !== 'ipad-apps' || !o.data) return null;
+    return o;
+  }
+  function mergeArray(a, b) {
+    var seen = {}, out = [], i, key;
+    function k(x) { return (x && x.id) ? 'id:' + x.id : JSON.stringify(x); }
+    for (i = 0; i < a.length; i++) { seen[k(a[i])] = 1; out.push(a[i]); }
+    for (i = 0; i < b.length; i++) { key = k(b[i]); if (!seen[key]) { seen[key] = 1; out.push(b[i]); } }
+    return out;
+  }
+  function restoreMerge(o) {
+    var d = o.data, n = 0, k;
+    try {
+      for (k in d) {
+        var cur = localStorage.getItem(k), v = d[k];
+        if (cur === null) { localStorage.setItem(k, v); n++; continue; }
+        if (k.indexOf('best') === 0) {
+          var a = parseFloat(cur), b = parseFloat(v);
+          if (!isNaN(b) && (isNaN(a) || (MIN_BEST[k] ? b < a : b > a))) { localStorage.setItem(k, v); n++; }
+          continue;
+        }
+        try {
+          var ca = JSON.parse(cur), cb = JSON.parse(v);
+          if (ca instanceof Array && cb instanceof Array) { var m = mergeArray(ca, cb); if (m.length !== ca.length) { localStorage.setItem(k, JSON.stringify(m)); n++; } continue; }
+        } catch (e) {}
+      }
+    } catch (e) { return -1; }
+    return n;
+  }
+  function updateAuthUI() {
+    var a = fbAuth();
+    if (a.refreshToken) {
+      $('fbState').textContent = '로그인됨: ' + (a.email || '(이메일 저장 안 됨)');
+      $('fbLoginBox').style.display = 'none';
+      $('fbLoadBtn').style.display = '';
+    } else {
+      $('fbState').textContent = '먼저 이메일로 로그인하세요';
+      $('fbLoginBox').style.display = '';
+      $('fbLoadBtn').style.display = 'none';
+    }
+  }
+
+  function initFb() {
+    var modal = $('fbModal');
+    function open() { updateAuthUI(); say('fbMsg2', '', ''); modal.className = 'helpModal show'; }
+    function close() { modal.className = 'helpModal'; }
+    function bind(id, fn) {
+      var el = $(id); if (!el) return;
+      el.addEventListener('touchstart', function (e) { e.preventDefault(); fn(); }, false);
+      el.addEventListener('click', fn, false);
+    }
+    bind('settingsBtn', open);
+    bind('fbClose', close);
+    modal.addEventListener('click', function (e) { if (e.target === modal) close(); }, false);
+    modal.addEventListener('touchstart', function (e) { if (e.target === modal) { e.preventDefault(); close(); } }, false);
+
+    bind('fbLoginBtn2', function () {
+      var email = $('fbEmail2').value.replace(/^\s+|\s+$/g, '');
+      var pw = $('fbPw2').value;
+      if (!email || !pw) { say('fbMsg2', '이메일과 비밀번호를 입력하세요', 'warn'); return; }
+      say('fbMsg2', '로그인 중…', '');
+      fbPost('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + FB_API_KEY,
+        { email: email, password: pw, returnSecureToken: true },
+        function (err, res) {
+          if (err) { say('fbMsg2', '로그인 실패: ' + String(err), 'warn'); return; }
+          fbSaveAuth({ idToken: res.idToken, exp: new Date().getTime() + (parseInt(res.expiresIn, 10) || 3600) * 1000 - 60000, refreshToken: res.refreshToken, email: res.email });
+          $('fbPw2').value = '';
+          updateAuthUI();
+          say('fbMsg2', '로그인했어요', 'ok');
+        });
+    });
+
+    bind('fbLoadBtn', function () {
+      say('fbMsg2', '불러오는 중…', '');
+      fbEnsureToken(function (err, idToken) {
+        if (err) { say('fbMsg2', '로그인이 만료됐어요. 다시 로그인하세요: ' + String(err), 'warn'); updateAuthUI(); return; }
+        var x = new XMLHttpRequest();
+        x.open('GET', FB_DEFAULT_URL + '/' + FB_PATH + '.json?auth=' + encodeURIComponent(idToken), true);
+        x.onreadystatechange = function () {
+          if (x.readyState !== 4) return;
+          if (x.status < 200 || x.status >= 300) { say('fbMsg2', '다운로드 실패 (상태 ' + x.status + ')', 'warn'); return; }
+          if (!x.responseText || x.responseText === 'null') { say('fbMsg2', 'Firebase에 올려둔 백업이 아직 없어요', 'warn'); return; }
+          var decoded, o;
+          try { decoded = fbDecodeBackupText(x.responseText); o = parseBackup(decoded); } catch (e) { o = null; }
+          if (!o) { say('fbMsg2', '가져온 데이터가 올바르지 않아요', 'warn'); return; }
+          var n = restoreMerge(o);
+          if (n < 0) { say('fbMsg2', '저장하지 못했어요(저장 공간 부족 등)', 'warn'); return; }
+          say('fbMsg2', '불러왔어요(' + n + '개 항목 반영) — 적용하러 새로고침할게요', 'ok');
+          setTimeout(function () { location.reload(); }, 900);
+        };
+        x.onerror = function () { say('fbMsg2', '다운로드 실패 — 인터넷 연결을 확인하세요', 'warn'); };
+        x.send();
+      });
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initFb, false);
+  else initFb();
 })();
 </script>
 </body>

@@ -19,7 +19,7 @@
 </style>
 </head>
 <body>
-<div class="top"><a href="index.html" id="backLink">‹ 홈</a> 백업/복원</div>
+<div class="top"><a href="index.html">‹ 홈</a> 백업/복원</div>
 <div class="wrap">
   <p class="small">이 기기의 앱 데이터(게임 최고 점수, 메모, 내 음악 곡, 설정)를 텍스트 하나로 백업하고, 다른 기기나 나중에 복원해요. Safari에서 "웹사이트 데이터"를 지우면 데이터가 사라지니 가끔 백업해 두세요.</p>
 
@@ -61,7 +61,7 @@
     <div id="msg3" style="margin-top:6px"></div>
   </div>
 
-  <h2 id="fb">5. Firebase로 백업/복원 <span class="small">(선택 기능)</span></h2>
+  <h2>5. Firebase로 백업/복원 <span class="small">(선택 기능)</span></h2>
   <div class="box">
     <p class="small" style="margin-top:0">Firebase Realtime Database에 백업을 올려두면 와이파이 없이도(모바일 데이터로도), 노트북 없이도 다른 기기에서 불러올 수 있어요. 이메일로 한 번 로그인해 두면 그 다음부턴 비밀번호 없이도 계속 쓸 수 있고, 로그인 정보는 이 기기에만 저장돼요(위 백업 텍스트/깃허브에는 절대 포함되지 않음).</p>
     <div class="small">Realtime Database 주소</div>
@@ -389,29 +389,6 @@
     });
   };
   fbUpdateAuthUI();
-
-  // 다른 페이지(예: 테트리스 2인 대전의 ⚙ 설정 버튼)에서 "#back=이전페이지&fb=1"
-  // 형태로 들어왔으면 "‹ 홈" 링크를 그 페이지로 바꾸고(없으면 기존처럼
-  // index.html로 고정) 5번 Firebase 섹션까지 스크롤한다. 반드시 해시(#)만
-  // 쓴다 — ?물음표가 들어간 주소 쪽으로 넘기면 iOS "홈 화면에 추가" 독립
-  // 실행 모드에서 그 링크를 누르는 순간 전체화면이 깨지고 일반 사파리로
-  // 튕겨 나가 버리는 오래된 제약이 있어서(해시만 있으면 괜찮음), 쿼리
-  // 스트링(location.search)은 아예 쓰지 않고 location.hash만 직접 파싱.
-  try {
-    var hashBody = location.hash.replace(/^#/, '');
-    var hp = hashBody.split('&'), wantFb = false, back = null, i, eq;
-    for (i = 0; i < hp.length; i++) {
-      eq = hp[i].indexOf('=');
-      if (eq < 0) continue;
-      if (hp[i].substr(0, eq) === 'back') back = decodeURIComponent(hp[i].substr(eq + 1));
-      else if (hp[i].substr(0, eq) === 'fb') wantFb = true;
-    }
-    if (back && back.length < 200 && back.indexOf('javascript:') !== 0 && /\.html(?:[?#].*)?$/.test(back)) {
-      var bl = $('backLink');
-      bl.href = back; bl.textContent = '‹ 뒤로';
-    }
-    if (wantFb) setTimeout(function () { window.scrollTo(0, $('fb').offsetTop - 10); }, 0);
-  } catch (e) {}
 
   // 노트북에서 돌아왔을 때
   var h = location.hash, wn = window.name || '';
