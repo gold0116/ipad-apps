@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ko" manifest="app.appcache">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>커넥트포</title>
+<link rel="stylesheet" href="style.css?v=16">
+<style>
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #info { text-align: center; font-size: 18px; margin: 4px 0 8px; }
+  canvas { display: block; margin: 0 auto; border-radius: 8px; }
+  #turnInfo { text-align: center; margin: 0 auto 10px; width: 110px; padding: 6px 0; border-radius: 16px; font-size: 16px; font-weight: bold; color: #fff; }
+  #msg { text-align: center; font-size: 22px; font-weight: bold; color: #333; height: 28px; margin-top: 8px; }
+  .row { text-align: center; margin: 6px 0; }
+  p.help { text-align: center; color: #888; }
+</style>
+</head>
+<body>
+<div class="top"><a href="index.html">‹ 홈</a> 커넥트포</div>
+<div class="wrap">
+  <div class="row">
+    <button class="btn gray" id="go">새 게임</button>
+    <button class="btn gray" id="undo">무르기</button>
+  </div>
+  <div id="info">전적 <b id="w1">0</b>P1승 <b id="w2">0</b>P2승 <b id="d">0</b>무</div>
+  <div id="turnInfo"></div>
+  <canvas id="cv" width="392" height="336"></canvas>
+  <div id="msg"></div>
+  <p class="help">원하는 세로줄 아무 곳이나 누르면 그 줄 맨 아래부터 말이 떨어집니다. 가로·세로·대각선 중 아무 방향으로나 4개를 먼저 연결하면 승리!</p>
+</div>
+<script>
+(function () {
+  function $(i) { return document.getElementById(i); }
+  var COLS = 7, ROWS = 6;
+  var cv = $('cv'), ctx = cv.getContext('2d'), CELL = 56, W = COLS * CELL, H = ROWS * CELL;
+  var P_COLOR = ['', '#2f6fed', '#e5484d'];
+  var HOLE = '#f2f3f5', BOARD = '#1a56db';
+
+  var board, turn, over, last, moves, winLine;
+  var rec = { w1: 0, w2: 0, d: 0 };
+  try { var r0 = JSON.parse(localStorage.getItem('connect4Rec') || 'null'); if (r0) rec = r0; } catch (e) {}
+  function saveRec() { try { localStorage.setItem('connect4Rec', JSON.stringify(rec)); } catch (e) {} }
+  function showRec() { $('w1').textContent = rec.w1; $('w2').textContent = rec.w2; $('d').textContent = rec.d; }
+
+  function layout() {
+    var s = Math.min(window.innerWidth - 16, window.innerHeight - 310, 560);
+    if (s < 260) s = 260;
+    cv.style.width = s + 'px'; cv.style.height = (s * H / W) + 'px';
+  }
+  window.addEventListener('resize', layout, false);
+  window.addEventListener('orientationchange', layout, false);
+  layout();
+
+  function updateTurnBadge() {
+    if (over) { $('turnInfo').textContent = ''; $('turnInfo').style.background = ''; return; }
+    $('turnInfo').textContent = 'P' + turn + ' 차례'; $('turnInfo').style.background = P_COLOR[turn];
+  }
+  function newGame() {
+    board = []; for (var r = 0; r < ROWS; r++) { board.push([]); for (var c = 0; c < COLS; c++) board[r].push(0); }
+    turn = 1; over = false; last = null; moves = []; winLine = null;
+    $('msg').textContent = ''; updateTurnBadge(); draw();
+  }
+  function lowestEmptyRow(c) {
+    for (var r = ROWS - 1; r >= 0; r--) if (!board[r][c]) return r;
+    return -1;
+  }
+  var DIRS4 = [[0, 1], [1, 0], [1, 1], [1, -1]];
+  function checkWin(r, c, p) {
+    for (var k = 0; k < 4; k++) {
+      var dr = DIRS4[k][0], dc = DIRS4[k][1], cnt = 1;
+      var r1 = r + dr, c1 = c + dc;
+      while (r1 >= 0 && r1 < ROWS && c1 >= 0 && c1 < COLS && board[r1][c1] === p) { cnt++; r1 += dr; c1 += dc; }
+      var r2 = r - dr, c2 = c - dc;
+      while (r2 >= 0 && r2 < ROWS && c2 >= 0 && c2 < COLS && board[r2][c2] === p) { cnt++; r2 -= dr; c2 -= dc; }
+      if (cnt >= 4) {
+        r1 -= dr; c1 -= dc; r2 += dr; c2 += dc;
+        return [{ r: r2, c: c2 }, { r: r1, c: c1 }];
+      }
+    }
+    return null;
+  }
+  function drop(c) {
+    if (over) return;
+    var r = lowestEmptyRow(c);
+    if (r < 0) { SFX.play('mismatch'); return; }
+    board[r][c] = turn; last = { r: r, c: c }; moves.push({ r: r, c: c, p: turn });
+    SFX.play('clack');
+    var w = checkWin(r, c, turn);
+    if (w) {
+      over = true; winLine = w;
+      if (turn === 1) { rec.w1++; $('msg').textContent = 'P1 승리!'; $('msg').style.color = '#2f6fed'; }
+      else { rec.w2++; $('msg').textContent = 'P2 승리!'; $('msg').style.color = '#e5484d'; }
+      SFX.play('tetris'); saveRec(); showRec(); updateTurnBadge();
+    } else if (moves.length >= ROWS * COLS) {
+      over = true; rec.d++; saveRec(); showRec();
+      $('msg').textContent = '무승부'; $('msg').style.color = '#888'; updateTurnBadge();
+    } else {
+      turn = turn === 1 ? 2 : 1; updateTurnBadge();
+    }
+    draw();
+  }
+  function undo() {
+    if (!moves.length) return;
+    var m = moves.pop(); board[m.r][m.c] = 0; last = moves.length ? moves[moves.length - 1] : null;
+    over = false; winLine = null; turn = m.p;
+    $('msg').textContent = ''; updateTurnBadge(); draw();
+  }
+  function colAt(cx) {
+    var r = cv.getBoundingClientRect(), x = (cx - r.left) / r.width * W;
+    var c = Math.floor(x / CELL);
+    if (c < 0) c = 0; if (c > COLS - 1) c = COLS - 1;
+    return c;
+  }
+  function tap(cx) { drop(colAt(cx)); }
+
+  function draw() {
+    ctx.fillStyle = BOARD; ctx.fillRect(0, 0, W, H);
+    var r, c, cx, cy;
+    for (r = 0; r < ROWS; r++) for (c = 0; c < COLS; c++) {
+      cx = c * CELL + CELL / 2; cy = r * CELL + CELL / 2;
+      ctx.beginPath(); ctx.arc(cx, cy, CELL * 0.42, 0, 6.2832);
+      ctx.fillStyle = board[r][c] ? P_COLOR[board[r][c]] : HOLE; ctx.fill();
+    }
+    if (last && !winLine) {
+      cx = last.c * CELL + CELL / 2; cy = last.r * CELL + CELL / 2;
+      ctx.beginPath(); ctx.arc(cx, cy, CELL * 0.42, 0, 6.2832);
+      ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 3; ctx.stroke();
+    }
+    if (winLine) {
+      ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(winLine[0].c * CELL + CELL / 2, winLine[0].r * CELL + CELL / 2);
+      ctx.lineTo(winLine[1].c * CELL + CELL / 2, winLine[1].r * CELL + CELL / 2);
+      ctx.stroke(); ctx.lineCap = 'butt';
+    }
+  }
+
+  cv.addEventListener('touchend', function (e) { e.preventDefault(); tap(e.changedTouches[0].clientX); }, false);
+  cv.addEventListener('click', function (e) { tap(e.clientX); }, false);
+  cv.addEventListener('touchmove', function (e) { e.preventDefault(); }, false);
+  $('go').onclick = newGame;
+  $('undo').onclick = undo;
+  showRec(); newGame();
+})();
+</script>
+<script src="sound.js?v=51"></script>
+<script>SFX.attachBgm();</script>
+</body>
+</html>
