@@ -388,18 +388,34 @@
   var orientationPaused = false;
   function portraitNow() { return window.innerWidth < window.innerHeight; }
   function layout() {
-    // 실측 기준(아래쪽 값은 iPad 2 랜드스케이프 1024x768에서 Playwright로 각
-    // 요소의 getBoundingClientRect()를 직접 재서 맞춘 값): 일시정지/새 게임
-    // 버튼을 좌우 여백으로 옮기고 배경음 선택 칸도 상단 바 안으로 합쳐서
-    // 보드 위쪽은 ≈ 102px(상단바만 남음), 보드 아래는 ≈ 112px(버튼 패드+
-    // 안내문)로 줄어든 값에 기기/폰트 차이 대비 여유를 조금 더 둠.
-    // sideBtnW는 좌우 여백에 고정 배치한 버튼이 보드와 겹치지 않게 그
-    // 너비만큼 가로 폭에서 미리 빼는 값.
-    var aboveBoard = 108, belowBoard = 118, outerPad = 16, gap = 14, sideW = 78, sideBtnW = 84;
+    // 세로 여백(보드 위/아래)은 미리 추측해서 박아둔 px 값 대신, 지금
+    // 실제로 렌더링된 요소를 getBoundingClientRect()로 그때그때 직접 재서
+    // 계산한다 — iPad 2 실기 폰트/줄간격이 Chromium 시뮬레이션과 달라서
+    // 추측값(aboveBoard/belowBoard)이 실기에서 맞지 않았던 문제(사용자가
+    // "확인해보니 아래에 여유가 더 있다"고 피드백) 자체를 없애는 방식.
+    // 보드 위쪽 높이(aboveBoard)는 보드(.boardWrap)의 현재 화면상 top
+    // 좌표 그대로. 보드 아래쪽(belowBoard)은 보드~버튼패드~안내문 사이의
+    // 간격들을 더한 값인데, 이 간격들은 CELL 크기와 무관하게 항상 일정한
+    // CSS 여백이라 지금 CELL이 얼마든 상관없이 바로 잴 수 있다(보드 높이가
+    // 바뀌면 패드/안내문의 화면상 y좌표만 같이 밀릴 뿐, 간격 자체는 그대로).
+    var boardWrap = document.querySelector('.boardWrap');
+    var pad = document.querySelector('.side .pad');
+    var msgEl = $('msg');
+    var boardTop = boardWrap.getBoundingClientRect().top;
+    var boardBottomNow = boardWrap.getBoundingClientRect().bottom;
+    var padRect = pad.getBoundingClientRect();
+    var msgRect = msgEl.getBoundingClientRect();
+    var bottomSafety = 6; // 실측값이라 추측 여유는 조금만 둔다
+    var aboveBoard = boardTop;
+    var belowBoard = (padRect.top - boardBottomNow) + padRect.height + (msgRect.top - padRect.bottom) + msgRect.height + bottomSafety;
+    // 가로 여백은 폰트 렌더링과 무관한 고정 CSS 패딩/마진 값이라(기기 차이
+    // 없음) 기존에 실측해 둔 값을 그대로 쓴다. sideBtnW는 좌우 여백에 고정
+    // 배치한 일시정지/새 게임 버튼이 보드와 겹치지 않게 미리 빼는 너비.
+    var outerPad = 16, gap = 14, sideW = 78, sideBtnW = 84;
     var availW = (window.innerWidth - outerPad - gap - sideW * 2 - sideBtnW * 2) / 2;
     var availH = window.innerHeight - aboveBoard - belowBoard;
     var c = Math.floor(Math.min(availW / COLS, availH / ROWS));
-    if (c > 28) c = 28; if (c < 12) c = 12;
+    if (c > 40) c = 40; if (c < 12) c = 12;
     CELL = c;
     p1.cv.width = COLS * c; p1.cv.height = ROWS * c;
     p2.cv.width = COLS * c; p2.cv.height = ROWS * c;
