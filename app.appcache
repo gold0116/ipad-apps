@@ -1,5 +1,5 @@
 CACHE MANIFEST
-# v152 2026-11-30
+# v153 2026-12-01
 
 version.js?v=1
 emoji.js?v=16
@@ -37,6 +37,7 @@ sfx/sweep_out.mp3
 sfx/wheel_spin.mp3
 sfx/wood_explode.mp3
 tetris.html
+tetris2p.html
 balldraw.html
 bubble.html
 piano.html
