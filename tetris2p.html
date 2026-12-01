@@ -29,6 +29,11 @@
   .atkBadge { display: none; margin-top: 8px; font-size: 11px; font-weight: bold; color: #fff; background: #b5302f; border-radius: 10px; padding: 3px 7px; text-align: center; white-space: nowrap; }
   .side .pad { width: 100%; text-align: center; margin-top: 4px; }
   .side .pad .btn { width: 18%; padding: 8px 0; font-size: 14px; margin: 2px 0.4%; border-radius: 8px; }
+  .helpModal { display: none; position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 20; background: rgba(0,0,0,0.55); -webkit-justify-content: center; justify-content: center; -webkit-align-items: center; align-items: center; }
+  .helpModal.show { display: -webkit-flex; display: flex; }
+  .helpBox { background: #fff; border-radius: 12px; padding: 16px 18px; max-width: 86%; max-height: 80%; overflow-y: auto; -webkit-overflow-scrolling: touch; box-shadow: 0 6px 24px rgba(0,0,0,0.3); }
+  .helpBox .helpText { font-size: 14px; color: #333; line-height: 1.6; }
+  .helpBox .btn { display: block; margin: 12px auto 0; }
 </style>
 </head>
 <body>
@@ -68,7 +73,12 @@
       </div>
     </div>
   </div>
-  <div id="msg" style="text-align:center;font-size:13px;color:#777;margin-top:6px">각자 자기 보드를 짚어서 좌우로 스와이프=이동, 탭=회전, 아래로 휙=즉시 낙하(버튼도 그대로 사용 가능)<br>2줄 이상 동시에 없애면 상대방에게 방해 줄 공격! 공격은 상대가 다음 블록을 놓을 때 바닥에서 올라와요(대기 중인 줄 수는 옆에 배지로 표시).<br>공격이 오기 전에 내가 먼저 줄을 지우면 그만큼 상쇄돼요(상쇄하고 남은 만큼만 상대에게 다시 전달). 먼저 꽉 차서 게임 오버되면 패배!</div>
+</div>
+<div class="helpModal" id="helpModal">
+  <div class="helpBox">
+    <div class="helpText">각자 자기 보드를 짚어서 좌우로 스와이프=이동, 탭=회전, 아래로 휙=즉시 낙하(버튼도 그대로 사용 가능)<br>2줄 이상 동시에 없애면 상대방에게 방해 줄 공격! 공격은 상대가 다음 블록을 놓을 때 바닥에서 올라와요(대기 중인 줄 수는 옆에 배지로 표시).<br>공격이 오기 전에 내가 먼저 줄을 지우면 그만큼 상쇄돼요(상쇄하고 남은 만큼만 상대에게 다시 전달). 먼저 꽉 차서 게임 오버되면 패배!</div>
+    <button class="btn" id="helpClose">닫기</button>
+  </div>
 </div>
 <script src="sound.js?v=51"></script>
 <script>
@@ -394,20 +404,19 @@
     // 추측값(aboveBoard/belowBoard)이 실기에서 맞지 않았던 문제(사용자가
     // "확인해보니 아래에 여유가 더 있다"고 피드백) 자체를 없애는 방식.
     // 보드 위쪽 높이(aboveBoard)는 보드(.boardWrap)의 현재 화면상 top
-    // 좌표 그대로. 보드 아래쪽(belowBoard)은 보드~버튼패드~안내문 사이의
-    // 간격들을 더한 값인데, 이 간격들은 CELL 크기와 무관하게 항상 일정한
-    // CSS 여백이라 지금 CELL이 얼마든 상관없이 바로 잴 수 있다(보드 높이가
-    // 바뀌면 패드/안내문의 화면상 y좌표만 같이 밀릴 뿐, 간격 자체는 그대로).
+    // 좌표 그대로. 보드 아래쪽(belowBoard)은 보드~버튼패드 사이의 간격인데,
+    // 이 간격은 CELL 크기와 무관하게 항상 일정한 CSS 여백이라 지금 CELL이
+    // 얼마든 상관없이 바로 잴 수 있다(보드 높이가 바뀌면 패드의 화면상
+    // y좌표만 같이 밀릴 뿐, 간격 자체는 그대로). 안내문(#msg)은 버튼
+    // 하나로 옮기고 없앴으니 더 안 더함.
     var boardWrap = document.querySelector('.boardWrap');
     var pad = document.querySelector('.side .pad');
-    var msgEl = $('msg');
     var boardTop = boardWrap.getBoundingClientRect().top;
     var boardBottomNow = boardWrap.getBoundingClientRect().bottom;
     var padRect = pad.getBoundingClientRect();
-    var msgRect = msgEl.getBoundingClientRect();
-    var bottomSafety = 6; // 실측값이라 추측 여유는 조금만 둔다
+    var bottomSafety = 10; // 실측값이라 추측 여유는 조금만 둔다
     var aboveBoard = boardTop;
-    var belowBoard = (padRect.top - boardBottomNow) + padRect.height + (msgRect.top - padRect.bottom) + msgRect.height + bottomSafety;
+    var belowBoard = (padRect.top - boardBottomNow) + padRect.height + bottomSafety;
     // 가로 여백은 폰트 렌더링과 무관한 고정 CSS 패딩/마진 값이라(기기 차이
     // 없음) 기존에 실측해 둔 값을 그대로 쓴다. sideBtnW는 좌우 여백에 고정
     // 배치한 일시정지/새 게임 버튼이 보드와 겹치지 않게 미리 빼는 너비.
@@ -466,10 +475,42 @@
     sel.style.cssText = 'float:right;font-size:12px;padding:1px;max-width:110px;margin:7px 6px 0 0';
     top.appendChild(sel);
     if (lab) { lab.style.cssText = 'float:right;font-size:13px;margin:9px 2px 0 0'; top.appendChild(lab); }
-    bar.parentNode.removeChild(bar);
+    // "배경음" 왼쪽에 도움말(?) 버튼을 하나 더 붙인다 — lab보다 나중에
+    // top에 넣어야(float:right) 화면에선 lab보다 더 왼쪽에 보임. 안내문
+    // (#msg, 조작법/공격 규칙 3줄)을 상시 노출 대신 눌렀을 때만 뜨는
+    // 팝업으로 옮긴 것(보드 아래 공간을 그만큼 더 쓰려는 목적).
+    var help = document.createElement('span');
+    help.id = 'helpBtn';
+    help.textContent = '？';
+    help.style.cssText = 'float:right;font-size:15px;font-weight:bold;padding:2px 11px;border:1px solid rgba(255,255,255,.7);border-radius:12px;margin:7px 6px 0 0';
+    top.appendChild(help);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', moveBgmIntoTop, false);
   else moveBgmIntoTop();
+})();
+</script>
+<script>
+(function () {
+  // helpBtn은 바로 위 스크립트가 DOMContentLoaded 시점에 동적으로 만드므로,
+  // 이 바인딩도 같은 시점까지 기다려야 한다(그래야 매번 el이 null이 아님).
+  function initHelp() {
+    var modal = document.getElementById('helpModal');
+    function open() { modal.className = 'helpModal show'; }
+    function close() { modal.className = 'helpModal'; }
+    function bind(id, fn) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('touchstart', function (e) { e.preventDefault(); fn(); }, false);
+      el.addEventListener('click', fn, false);
+    }
+    bind('helpBtn', open);
+    bind('helpClose', close);
+    // 바깥(어두운 배경) 탭하면 닫힘 — 박스 자체를 탭한 건 버블링으로 안 닫히게.
+    modal.addEventListener('click', function (e) { if (e.target === modal) close(); }, false);
+    modal.addEventListener('touchstart', function (e) { if (e.target === modal) { e.preventDefault(); close(); } }, false);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initHelp, false);
+  else initHelp();
 })();
 </script>
 </body>
