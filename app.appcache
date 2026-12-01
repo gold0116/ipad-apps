@@ -1,5 +1,5 @@
 CACHE MANIFEST
-# v156 2026-12-01
+# v157 2026-12-01
 
 version.js?v=1
 emoji.js?v=16
@@ -50,7 +50,9 @@ sudoku.html
 gomoku.html
 gomoku2p.html
 chess.html
+chess2p.html
 janggi.html
+janggi2p.html
 mymusic.html
 youtube.html
 backup.html
