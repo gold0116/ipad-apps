@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ko" manifest="app.appcache">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>오목 2인용</title>
+<link rel="stylesheet" href="style.css?v=16">
+<style>
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #info { text-align: center; font-size: 18px; margin: 4px 0 8px; }
+  canvas { display: block; margin: 0 auto; border-radius: 6px; }
+  #turnInfo { text-align: center; margin: 6px auto 0; width: 150px; padding: 6px 0; border-radius: 16px; font-size: 16px; font-weight: bold; }
+  #msg { text-align: center; font-size: 22px; font-weight: bold; color: #2a9d4b; height: 28px; margin-top: 6px; }
+  .row { text-align: center; margin: 6px 0; }
+</style>
+</head>
+<body>
+<div class="top"><a href="index.html">‹ 홈</a> 오목 2인용</div>
+<div class="wrap">
+  <div class="row">
+    <button class="btn gray" id="go">새 게임</button>
+    <button class="btn gray" id="undo">무르기</button>
+  </div>
+  <div id="info">전적 <b id="wb">0</b>흑승 <b id="ww">0</b>백승 <b id="d">0</b>무</div>
+  <div id="turnInfo"></div>
+  <canvas id="cv" width="450" height="450"></canvas>
+  <div id="msg"></div>
+  <p style="text-align:center;color:#888">흑과 백이 번갈아 교차점을 눌러 돌을 놓으세요. 가로·세로·대각선으로 5개를 먼저 이으면 승리!</p>
+</div>
+<script>
+(function () {
+  function $(i) { return document.getElementById(i); }
+  var N = 15, SZ = 450, M = 18, CELL = (SZ - 2 * M) / (N - 1);
+  var cv = $('cv'), ctx = cv.getContext('2d');
+  var B, hist, turn = 1, over = false, winLine = null;
+  var rec = { black: 0, white: 0, draw: 0 };
+  try { var r0 = JSON.parse(localStorage.getItem('gomoku2pRec') || 'null'); if (r0) rec = r0; } catch (e) {}
+  function saveRec() { try { localStorage.setItem('gomoku2pRec', JSON.stringify(rec)); } catch (e) {} }
+  function showRec() { $('wb').textContent = rec.black; $('ww').textContent = rec.white; $('d').textContent = rec.draw; }
+
+  function layout() {
+    var s = Math.min(window.innerWidth - 16, window.innerHeight - 270, 700);
+    if (s < 280) s = 280;
+    cv.style.width = s + 'px'; cv.style.height = s + 'px';
+  }
+  window.addEventListener('resize', layout, false);
+  window.addEventListener('orientationchange', layout, false);
+  layout();
+
+  function px(i) { return M + i * CELL; }
+  function draw() {
+    var i, x, y;
+    ctx.fillStyle = '#e8c277'; ctx.fillRect(0, 0, SZ, SZ);
+    ctx.strokeStyle = '#6b4a1e'; ctx.lineWidth = 1; ctx.beginPath();
+    for (i = 0; i < N; i++) {
+      ctx.moveTo(px(i), px(0)); ctx.lineTo(px(i), px(N - 1));
+      ctx.moveTo(px(0), px(i)); ctx.lineTo(px(N - 1), px(i));
+    }
+    ctx.stroke();
+    ctx.fillStyle = '#6b4a1e';
+    var st = [3, 7, 11];
+    for (x = 0; x < 3; x++) for (y = 0; y < 3; y++) { ctx.beginPath(); ctx.arc(px(st[x]), px(st[y]), 3, 0, 6.2832); ctx.fill(); }
+    for (y = 0; y < N; y++) for (x = 0; x < N; x++) if (B[y][x]) {
+      ctx.beginPath(); ctx.arc(px(x), px(y), CELL * 0.45, 0, 6.2832);
+      ctx.fillStyle = B[y][x] === 1 ? '#161616' : '#f7f7f7'; ctx.fill();
+      ctx.strokeStyle = '#333'; ctx.lineWidth = 1; ctx.stroke();
+    }
+    if (hist.length) {
+      var h = hist[hist.length - 1];
+      ctx.fillStyle = '#e5484d'; ctx.beginPath(); ctx.arc(px(h.x), px(h.y), 4, 0, 6.2832); ctx.fill();
+    }
+    if (winLine) {
+      ctx.strokeStyle = '#e5484d'; ctx.lineWidth = 4; ctx.beginPath();
+      ctx.moveTo(px(winLine[0].x), px(winLine[0].y)); ctx.lineTo(px(winLine[1].x), px(winLine[1].y)); ctx.stroke();
+    }
+  }
+
+  var DIRS = [[1, 0], [0, 1], [1, 1], [1, -1]];
+  function inb(x, y) { return x >= 0 && y >= 0 && x < N && y < N; }
+  // (x,y)에 p를 놓았을 때 방향 d의 연속 개수
+  function line(x, y, p, d) {
+    var c = 1, a = x + d[0], b = y + d[1];
+    while (inb(a, b) && B[b][a] === p) { c++; a += d[0]; b += d[1]; }
+    a = x - d[0]; b = y - d[1];
+    while (inb(a, b) && B[b][a] === p) { c++; a -= d[0]; b -= d[1]; }
+    return c;
+  }
+  function checkWin(x, y, p) {
+    for (var k = 0; k < 4; k++) {
+      var d = DIRS[k];
+      if (line(x, y, p, d) >= 5) {
+        var a = x, b = y, a2 = x, b2 = y;
+        while (inb(a + d[0], b + d[1]) && B[b + d[1]][a + d[0]] === p) { a += d[0]; b += d[1]; }
+        while (inb(a2 - d[0], b2 - d[1]) && B[b2 - d[1]][a2 - d[0]] === p) { a2 -= d[0]; b2 -= d[1]; }
+        return [{ x: a2, y: b2 }, { x: a, y: b }];
+      }
+    }
+    return null;
+  }
+
+  function updateTurnMsg() {
+    if (over) return;
+    var el = $('turnInfo');
+    if (turn === 1) { el.textContent = '● 흑 차례'; el.style.background = '#161616'; el.style.color = '#fff'; }
+    else { el.textContent = '○ 백 차례'; el.style.background = '#f7f7f7'; el.style.color = '#222'; el.style.border = '1px solid #ccc'; }
+  }
+  function place(x, y, p) {
+    B[y][x] = p; hist.push({ x: x, y: y, p: p });
+    SFX.play('clack');
+    var w = checkWin(x, y, p);
+    if (w) {
+      over = true; winLine = w;
+      if (p === 1) { rec.black++; $('msg').textContent = '흑 승리!'; }
+      else { rec.white++; $('msg').textContent = '백 승리!'; }
+      $('msg').style.color = '#2a9d4b';
+      $('turnInfo').textContent = ''; $('turnInfo').style.background = ''; $('turnInfo').style.border = '';
+      SFX.play('tetris');
+      saveRec(); showRec();
+    } else if (hist.length >= N * N) {
+      over = true; rec.draw++; saveRec(); showRec(); $('msg').textContent = '무승부';
+      $('msg').style.color = '#888';
+      $('turnInfo').textContent = ''; $('turnInfo').style.background = ''; $('turnInfo').style.border = '';
+    } else {
+      turn = turn === 1 ? 2 : 1;
+      updateTurnMsg();
+    }
+    draw();
+  }
+  function tap(cx, cy) {
+    if (over) return;
+    var r = cv.getBoundingClientRect();
+    var x = Math.round(((cx - r.left) / r.width * SZ - M) / CELL), y = Math.round(((cy - r.top) / r.height * SZ - M) / CELL);
+    if (!inb(x, y) || B[y][x]) return;
+    place(x, y, turn);
+  }
+  function newGame() {
+    var k, j;
+    B = []; for (j = 0; j < N; j++) { B[j] = []; for (k = 0; k < N; k++) B[j][k] = 0; }
+    hist = []; over = false; winLine = null; turn = 1;
+    $('msg').textContent = ''; updateTurnMsg(); draw();
+  }
+  // 1인용과 달리 수를 둔 사람이 바로 다시 생각할 수 있게, 마지막 한 수만
+  // 되돌리고 그 수를 둔 사람 차례로 되돌아감(컴퓨터가 없으니 2수씩 되돌릴
+  // 이유가 없음).
+  function undo() {
+    if (!hist.length) return;
+    var last = hist.pop(); B[last.y][last.x] = 0;
+    over = false; winLine = null; turn = last.p;
+    $('msg').textContent = ''; updateTurnMsg(); draw();
+  }
+  cv.addEventListener('touchend', function (e) { e.preventDefault(); var t = e.changedTouches[0]; tap(t.clientX, t.clientY); }, false);
+  cv.addEventListener('click', function (e) { tap(e.clientX, e.clientY); }, false);
+  document.addEventListener('touchmove', function (e) { e.preventDefault(); }, false);
+  $('go').onclick = newGame;
+  $('undo').onclick = undo;
+  showRec(); newGame();
+})();
+</script>
+<script src="sound.js?v=51"></script>
+<script>SFX.attachBgm();</script>
+</body>
+</html>

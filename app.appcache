@@ -1,5 +1,5 @@
 CACHE MANIFEST
-# v154 2026-12-01
+# v155 2026-12-01
 
 version.js?v=1
 emoji.js?v=16
@@ -48,6 +48,7 @@ mahjong.html
 mahjong-boards.txt?v=1
 sudoku.html
 gomoku.html
+gomoku2p.html
 chess.html
 janggi.html
 mymusic.html
