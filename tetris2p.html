@@ -9,9 +9,11 @@
 <style>
   body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .wrap { max-width: none; padding: 6px 8px; }
-  #matchBar { text-align: center; margin-bottom: 6px; }
-  #matchBar .msg { display: block; font-size: 15px; font-weight: bold; color: #333; margin-bottom: 4px; }
-  #matchBar .btn { padding: 8px 16px; font-size: 14px; }
+  #matchBar { text-align: center; min-height: 18px; margin-bottom: 2px; }
+  #matchBar .msg { display: block; font-size: 13px; font-weight: bold; color: #333; }
+  .sideBtn { position: fixed; top: 50%; -webkit-transform: translateY(-50%); transform: translateY(-50%); z-index: 5; width: 70px; padding: 9px 2px; font-size: 13px; line-height: 1.15; text-align: center; }
+  .sideBtnL { left: 5px; }
+  .sideBtnR { right: 5px; }
   #rotateHint { display: none; text-align: center; font-size: 18px; font-weight: bold; color: #e5484d; padding: 60px 16px; }
   #arena { display: -webkit-flex; display: flex; -webkit-justify-content: center; justify-content: center; -webkit-flex-wrap: nowrap; flex-wrap: nowrap; }
   .side { display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; -webkit-align-items: center; align-items: center; margin: 0 7px; }
@@ -33,10 +35,10 @@
 <div class="top"><a href="index.html">‹ 홈</a> 테트리스 2인 대전</div>
 <div class="wrap">
   <div id="rotateHint">기기를 가로로 돌려주세요<br><span style="font-size:14px;font-weight:normal;color:#888">2인 대전은 가로 화면에서만 할 수 있어요</span></div>
+  <button class="btn gray sideBtn sideBtnL" id="pause">일시정지</button>
+  <button class="btn red sideBtn sideBtnR" id="restart">새 게임</button>
   <div id="matchBar">
-    <span class="msg" id="matchMsg">새 게임을 눌러 대전을 시작하세요</span>
-    <button class="btn gray" id="pause">일시정지</button>
-    <button class="btn red" id="restart">새 게임</button>
+    <span class="msg" id="matchMsg"></span>
   </div>
   <div id="arena">
     <div class="side">
@@ -387,12 +389,14 @@
   function portraitNow() { return window.innerWidth < window.innerHeight; }
   function layout() {
     // 실측 기준(아래쪽 값은 iPad 2 랜드스케이프 1024x768에서 Playwright로 각
-    // 요소의 getBoundingClientRect()를 직접 재서 맞춘 값 — 대략적인 추정치로
-    // 계산했다가 버튼 줄이 화면 아래로 잘려 나가는 문제가 있어 재보고 고침):
-    // 보드 위쪽 전부(상단바+대전바+헤더) ≈ 196px, 보드 아래 버튼 줄 ≈ 60px.
-    // 기기/폰트 차이에 대비해 여유를 더 둔다.
-    var aboveBoard = 200, belowBoard = 66, outerPad = 16, gap = 14, sideW = 78;
-    var availW = (window.innerWidth - outerPad - gap - sideW * 2) / 2;
+    // 요소의 getBoundingClientRect()를 직접 재서 맞춘 값): 일시정지/새 게임
+    // 버튼을 좌우 여백으로 옮기고 배경음 선택 칸도 상단 바 안으로 합쳐서
+    // 보드 위쪽은 ≈ 102px(상단바만 남음), 보드 아래는 ≈ 112px(버튼 패드+
+    // 안내문)로 줄어든 값에 기기/폰트 차이 대비 여유를 조금 더 둠.
+    // sideBtnW는 좌우 여백에 고정 배치한 버튼이 보드와 겹치지 않게 그
+    // 너비만큼 가로 폭에서 미리 빼는 값.
+    var aboveBoard = 108, belowBoard = 118, outerPad = 16, gap = 14, sideW = 78, sideBtnW = 84;
+    var availW = (window.innerWidth - outerPad - gap - sideW * 2 - sideBtnW * 2) / 2;
     var availH = window.innerHeight - aboveBoard - belowBoard;
     var c = Math.floor(Math.min(availW / COLS, availH / ROWS));
     if (c > 28) c = 28; if (c < 12) c = 12;
@@ -406,6 +410,8 @@
     $('rotateHint').style.display = portrait ? 'block' : 'none';
     $('arena').style.display = portrait ? 'none' : '';
     $('matchBar').style.display = portrait ? 'none' : '';
+    $('pause').style.display = portrait ? 'none' : '';
+    $('restart').style.display = portrait ? 'none' : '';
     if (portrait) {
       if (!orientationPaused) { orientationPaused = true; clearInterval(p1.timer); clearInterval(p2.timer); }
       return;
@@ -425,5 +431,30 @@
 })();
 </script>
 <script>SFX.attachBgm('a');</script>
+<script>
+(function () {
+  // 2인 대전은 보드가 2개라 세로 공간이 특히 귀해서, 배경음 선택 칸을
+  // sound.js가 기본으로 만드는 별도 줄(#ctrlbar)에 그대로 두지 않고 상단
+  // 바의 "소리 켜짐" 버튼 왼쪽으로 옮겨 그 한 줄만큼을 아낀다. sound.js
+  // 공용 로직(attachBgm/addToggle)은 그대로 두고 이미 만들어진 요소만
+  // 이 페이지에서 옮기는 것이라 다른 페이지에는 영향 없음.
+  function moveBgmIntoTop() {
+    var bar = document.getElementById('ctrlbar');
+    var top = document.querySelector('.top');
+    if (!bar || !top) return;
+    var sel = bar.querySelector('select'), lab = bar.querySelector('span');
+    if (!sel) return;
+    // "소리 켜짐" 버튼(addToggle)이 float:right로 이미 들어가 있으므로,
+    // 그 뒤에 sel을 먼저 넣고 lab을 그 다음에 넣어야(둘 다 float:right)
+    // 화면에는 "배경음 [드롭다운] 소리켜짐" 순서로 보임.
+    sel.style.cssText = 'float:right;font-size:12px;padding:1px;max-width:110px;margin:7px 6px 0 0';
+    top.appendChild(sel);
+    if (lab) { lab.style.cssText = 'float:right;font-size:13px;margin:9px 2px 0 0'; top.appendChild(lab); }
+    bar.parentNode.removeChild(bar);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', moveBgmIntoTop, false);
+  else moveBgmIntoTop();
+})();
+</script>
 </body>
 </html>
