@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ko" manifest="app.appcache">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>짝맞추기 2인용</title>
+<link rel="stylesheet" href="style.css?v=16">
+<style>
+  body { -webkit-user-select: none; user-select: none; }
+  #info { text-align: center; font-size: 18px; margin: 4px 0 8px; }
+  #info b.p1 { color: #2f6fed; }
+  #info b.p2 { color: #e5484d; }
+  #turnInfo { text-align: center; margin: 0 auto 10px; width: 110px; padding: 6px 0; border-radius: 16px; font-size: 16px; font-weight: bold; color: #fff; }
+  #rec { text-align: center; font-size: 13px; color: #888; margin-top: 2px; }
+  #g { width: 328px; margin: 0 auto; }
+  .k { float: left; width: 74px; height: 74px; margin: 4px; border-radius: 10px; background: #2f6fed; color: #fff; text-align: center; line-height: 74px; font-size: 38px; }
+  .k.up { background: #fff; }
+  .k.ok { background: #d6f5dc; }
+  .clr { clear: both; }
+  #msg { text-align: center; font-size: 22px; font-weight: bold; height: 30px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="top"><a href="index.html">‹ 홈</a> 짝맞추기 2인용</div>
+<div class="wrap">
+  <div id="info">P1 <b class="p1" id="s1">0</b>쌍 · P2 <b class="p2" id="s2">0</b>쌍</div>
+  <div id="turnInfo"></div>
+  <div id="g"></div><div class="clr"></div>
+  <div id="msg"></div>
+  <div id="rec">전적 <b id="w1">0</b>P1승 <b id="w2">0</b>P2승 <b id="d">0</b>무</div>
+  <div style="text-align:center"><button class="btn" id="re">새 게임</button></div>
+  <p style="text-align:center;color:#888;margin-top:8px">번갈아 카드 2장을 뒤집으세요. 짝을 맞히면 한 번 더! 틀리면 상대 차례로 넘어가요.</p>
+</div>
+<script src="emoji.js?v=16"></script>
+<script>
+(function () {
+  var EM = ['🐶','🐱','🐭','🐹','🐰','🐻','🐼','🐨'];
+  var emSize = 60;
+  var sty = document.createElement('style'); document.getElementsByTagName('head')[0].appendChild(sty);
+  function layout() {
+    var B = Math.min(window.innerWidth - 24, window.innerHeight - 320, 660);
+    if (B < 240) B = 240;
+    var c = Math.floor(B / 4) - 8;
+    document.getElementById('g').style.width = (4 * (c + 8)) + 'px';
+    emSize = Math.floor(c * 0.65);
+    sty.innerHTML = '.k{width:' + c + 'px;height:' + c + 'px;line-height:' + c + 'px;font-size:' + Math.floor(c * 0.5) + 'px}';
+  }
+  window.addEventListener('resize', layout, false);
+  window.addEventListener('orientationchange', layout, false);
+  layout();
+  var cards, first, lock, scores, curP, over;
+  var rec = { p1: 0, p2: 0, draw: 0 };
+  try { var r0 = JSON.parse(localStorage.getItem('memory2pRec') || 'null'); if (r0) rec = r0; } catch (e) {}
+  function saveRec() { try { localStorage.setItem('memory2pRec', JSON.stringify(rec)); } catch (e) {} }
+  function showRec() { $('w1').textContent = rec.p1; $('w2').textContent = rec.p2; $('d').textContent = rec.draw; }
+  function $(i) { return document.getElementById(i); }
+  function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  function updateInfo() { $('s1').textContent = scores[1]; $('s2').textContent = scores[2]; }
+  function updateTurnBadge() {
+    if (over) { $('turnInfo').textContent = ''; $('turnInfo').style.background = ''; return; }
+    if (curP === 1) { $('turnInfo').textContent = 'P1 차례'; $('turnInfo').style.background = '#2f6fed'; }
+    else { $('turnInfo').textContent = 'P2 차례'; $('turnInfo').style.background = '#e5484d'; }
+  }
+  function init() {
+    var v = EM.concat(EM); shuffle(v); cards = [];
+    for (var i = 0; i < 16; i++) cards.push({ v: v[i], up: false, ok: false });
+    first = -1; lock = false; scores = { 1: 0, 2: 0 }; curP = 1; over = false;
+    $('msg').textContent = ''; updateInfo(); updateTurnBadge(); draw();
+  }
+  function draw() {
+    var h = '';
+    for (var i = 0; i < 16; i++) {
+      var c = cards[i];
+      h += '<div class="k' + (c.up || c.ok ? ' up' : '') + (c.ok ? ' ok' : '') + '" data-i="' + i + '">' + (c.up || c.ok ? emo(c.v, emSize) : '?') + '</div>';
+    }
+    $('g').innerHTML = h;
+    var cs = $('g').childNodes;
+    for (var k = 0; k < cs.length; k++) cs[k].onclick = function () { tap(parseInt(this.getAttribute('data-i'), 10)); };
+  }
+  function cardEl(idx) { return $('g').querySelector('[data-i="' + idx + '"]'); }
+  function spark(idx) {
+    var el = cardEl(idx);
+    if (el) VFX.burstAt(el, { count: 16, speed: 2.4, colors: ['#ffd166', '#7ee787', '#5ec9f0'] });
+  }
+  function shakeCard(idx) { var el = cardEl(idx); if (el) VFX.shake(el); }
+  function celebrate() {
+    var r = $('g').getBoundingClientRect();
+    for (var n = 0; n < 6; n++) {
+      (function (n) {
+        setTimeout(function () {
+          VFX.burst($('g'), Math.random() * r.width, Math.random() * r.height, { count: 14, speed: 2.6, colors: ['#ffd166', '#7ee787', '#5ec9f0', '#f783ac'] });
+        }, n * 90);
+      })(n);
+    }
+  }
+  function finishGame() {
+    over = true;
+    if (scores[1] > scores[2]) { rec.p1++; $('msg').textContent = 'P1 승리! (' + scores[1] + ':' + scores[2] + ')'; }
+    else if (scores[2] > scores[1]) { rec.p2++; $('msg').textContent = 'P2 승리! (' + scores[2] + ':' + scores[1] + ')'; }
+    else { rec.draw++; $('msg').textContent = '무승부 (' + scores[1] + ':' + scores[2] + ')'; }
+    saveRec(); showRec(); updateTurnBadge();
+    SFX.play('win');
+    setTimeout(celebrate, 200);
+  }
+  function tap(i) {
+    var c = cards[i];
+    if (over || lock || c.up || c.ok) return;
+    c.up = true;
+    SFX.play('flip');
+    if (first < 0) { first = i; draw(); return; }
+    var fIdx = first, a = cards[fIdx];
+    if (a.v === c.v) {
+      a.ok = c.ok = true; a.up = c.up = false; first = -1;
+      scores[curP]++;
+      SFX.play('match');
+      draw();
+      spark(fIdx); spark(i);
+      updateInfo();
+      if (scores[1] + scores[2] === 8) finishGame();
+    } else {
+      lock = true; draw();
+      SFX.play('mismatch');
+      shakeCard(fIdx); shakeCard(i);
+      setTimeout(function () {
+        cards[fIdx].up = false; cards[i].up = false; first = -1; lock = false;
+        curP = curP === 1 ? 2 : 1;
+        updateTurnBadge();
+        draw();
+      }, 800);
+    }
+  }
+  $('re').onclick = init;
+  showRec(); init();
+})();
+</script>
+<script src="sound.js?v=51"></script>
+<script src="vfx.js?v=3"></script>
+<script>SFX.attachBgm();</script>
+</body>
+</html>

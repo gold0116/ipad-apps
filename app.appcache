@@ -1,5 +1,5 @@
 CACHE MANIFEST
-# v155 2026-12-01
+# v156 2026-12-01
 
 version.js?v=1
 emoji.js?v=16
@@ -68,6 +68,7 @@ mines.html
 snake.html
 tictactoe.html
 memory.html
+memory2p.html
 draw.html
 drawpad.html
 rhythm.html
