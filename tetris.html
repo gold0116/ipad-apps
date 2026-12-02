@@ -26,6 +26,8 @@
     <canvas id="cv" width="300" height="600"></canvas>
     <div id="side">
       <canvas id="nx" width="96" height="96"></canvas>
+      <canvas id="hd" width="96" height="96" style="display:block;margin-top:8px;cursor:pointer"></canvas>
+      <div class="lb">홀드(탭하면 교체)</div>
       <div class="lb">점수</div><div class="v" id="sc">0</div>
       <div class="lb">줄</div><div class="v" id="ln">0</div>
       <div class="lb">레벨</div><div class="v" id="lv">1</div>
@@ -44,6 +46,7 @@
   var COLS = 10, ROWS = 20;
   var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
   var nx = document.getElementById('nx'), nctx = nx.getContext('2d');
+  var hd = document.getElementById('hd'), hctx = hd.getContext('2d');
   var CELL = 30;
   var COLORS = ['', '#38c6e8', '#f2d03b', '#a05cd6', '#4cc15a', '#e5484d', '#3b6fe0', '#f0922f'];
   var SHAPES = [
@@ -57,6 +60,7 @@
     [[0,0,7],[7,7,7],[0,0,0]]                      // L
   ];
   var board, cur, nextId, bag, score, lines, level, best = 0, state = 'ready', timer = null, dropMs;
+  var holdId = 0, holdUsed = false; // 홀드(보관): 피스 하나당 한 번만 교체 가능
   try { best = parseInt(localStorage.getItem('bestTetris') || '0', 10) || 0; } catch (e) {}
   function $(i) { return document.getElementById(i); }
 
@@ -91,14 +95,39 @@
   function rotated(m) { var n = m.length, o = []; for (var r = 0; r < n; r++) { o.push([]); for (var c = 0; c < n; c++) o[r].push(m[n - 1 - c][r]); } return o; }
 
   function spawn() {
+    holdUsed = false; // 새 피스가 뜬 시점부터 다시 한 번 홀드할 수 있음
     cur = newPiece(nextId); nextId = nextFromBag();
     if (collide(cur.m, cur.x, cur.y)) { gameOver(); }
     drawNext();
   }
   function reset() {
     board = emptyBoard(); bag = []; score = 0; lines = 0; level = 1; dropMs = 800;
+    holdId = 0; holdUsed = false; drawHold();
     nextId = nextFromBag(); spawn(); state = 'run'; schedule(); updateInfo(); draw();
     SFX.setTempo(1); SFX.play('start'); SFX.musicStartIfNotOff(true);
+  }
+  // 홀드(보관): 지금 피스를 보관칸에 넣고, 보관칸이 비어 있었으면 "다음"
+  // 피스를 바로 가져오고, 이미 보관된 피스가 있었으면 그 피스와 맞바꾼다
+  // (둘 다 스폰 위치/회전 상태로 리셋). 흔한 대전 테트리스 관례대로 피스
+  // 하나당 한 번만 가능 — 교체한 피스가 실제로 바닥에 놓일 때(spawn이
+  // 다시 불릴 때)까지는 또 홀드할 수 없음(무한 홀드로 시간 끌기 방지).
+  function holdSwap() {
+    if (state !== 'run' || holdUsed) return;
+    holdUsed = true;
+    var curId = cur.id;
+    if (holdId) {
+      var swapId = holdId;
+      holdId = curId;
+      cur = newPiece(swapId);
+    } else {
+      holdId = curId;
+      cur = newPiece(nextId);
+      nextId = nextFromBag();
+      drawNext();
+    }
+    if (collide(cur.m, cur.x, cur.y)) { gameOver(); drawHold(); draw(); return; }
+    SFX.play('click');
+    drawHold(); draw();
   }
   function schedule() { clearInterval(timer); timer = setInterval(tick, dropMs); }
   function tick() { if (state === 'run') softStep(); }
@@ -185,6 +214,14 @@
     var m = SHAPES[nextId], s = 20, w = m[0].length * s, ox = Math.round((96 - w) / 2), oy = Math.round((96 - m.length * s) / 2) + (nextId === 1 ? -10 : 0);
     for (var r = 0; r < m.length; r++) for (var c = 0; c < m[r].length; c++) if (m[r][c]) cell(nctx, ox + c * s, oy + r * s, m[r][c], s);
   }
+  // 보관칸 그리기 — 이번 피스에서 이미 홀드를 썼으면(holdUsed) 살짝 흐리게
+  // 그려서 "지금은 다시 못 바꿈"을 표시.
+  function drawHold() {
+    hctx.fillStyle = '#14161c'; hctx.fillRect(0, 0, 96, 96);
+    if (!holdId) return;
+    var m = SHAPES[holdId], s = 20, w = m[0].length * s, ox = Math.round((96 - w) / 2), oy = Math.round((96 - m.length * s) / 2) + (holdId === 1 ? -10 : 0);
+    for (var r = 0; r < m.length; r++) for (var c = 0; c < m[r].length; c++) if (m[r][c]) cell(hctx, ox + c * s, oy + r * s, m[r][c], s, holdUsed ? 0.45 : 1);
+  }
 
   // 누르고 있으면 반복되는 버튼
   function hold(id, fn, repeat) {
@@ -209,6 +246,8 @@
     el.addEventListener('click', function () { fn(); }, false);
   }
   press('new', function () { reset(); });
+  hd.addEventListener('touchstart', function (e) { e.preventDefault(); holdSwap(); }, false);
+  hd.addEventListener('click', function () { holdSwap(); }, false);
   press('pause', function () {
     if (state === 'run') { state = 'pause'; clearInterval(timer); SFX.musicStop(false); $('pause').textContent = '계속'; draw(); }
     else if (state === 'pause') { state = 'run'; schedule(); SFX.musicStartIfNotOff(false); $('pause').textContent = '일시정지'; draw(); }
@@ -257,9 +296,10 @@
     else if (k === 40) { e.preventDefault(); if (state === 'run' && softStep()) { score++; updateInfo(); } }
     else if (k === 38) { e.preventDefault(); rotate(); }
     else if (k === 32) { e.preventDefault(); if (state === 'ready' || state === 'over') reset(); else hardDrop(); }
+    else if (k === 67) { e.preventDefault(); holdSwap(); } // C: 홀드
   }, false);
 
-  board = emptyBoard(); layout(); drawNext(); updateInfo();
+  board = emptyBoard(); layout(); drawNext(); drawHold(); updateInfo();
 })();
 </script>
 <script>SFX.attachBgm('a');</script>
