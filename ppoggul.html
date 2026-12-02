@@ -15,18 +15,29 @@
   .padctl .grp { display: -webkit-flex; display: flex; margin: 0 14px; }
   .padctl button { width: 68px; height: 58px; font-size: 22px; }
   .padctl button.act { width: 88px; height: 58px; font-size: 16px; }
+  .helpModal { display: none; position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 20; background: rgba(0,0,0,0.55); -webkit-justify-content: center; justify-content: center; -webkit-align-items: center; align-items: center; }
+  .helpModal.show { display: -webkit-flex; display: flex; }
+  .helpBox { background: #fff; border-radius: 12px; padding: 16px 18px; max-width: 86%; max-height: 80%; overflow-y: auto; -webkit-overflow-scrolling: touch; box-shadow: 0 6px 24px rgba(0,0,0,0.3); }
+  .helpBox .helpText { font-size: 14px; color: #333; line-height: 1.6; }
+  .helpBox .btn { display: block; margin: 12px auto 0; }
 </style>
 </head>
 <body>
 <div class="top"><a href="index.html">‹ 홈</a> 뽀글뽀글</div>
 <div class="wrap">
   <canvas id="cv" width="300" height="460"></canvas>
-  <div id="msg">◀▶(또는 화면 아무 데나 짚고 좌/우로 살짝 끌기)로 이동, 점프로 발판을 오르고, 거품으로 적을 가둔 뒤 뛰어들어 터뜨리세요! (화면 오른쪽 아래 큰 원을 눌러도 점프·거품 가능)<br>천장까지 떠오르기 전에 터뜨려야 해요 — 너무 늦으면 적이 더 빠르게 풀려나요.<br>가끔 보이는 사탕을 먹으면 잠깐 스피드·연사·파워 거품·시간정지 같은 능력이 생겨요!</div>
+  <div id="msg"></div>
   <div class="padctl">
     <span class="grp"><button class="btn gray" id="btnL">◀</button><button class="btn gray" id="btnR">▶</button></span>
     <span class="grp"><button class="btn act" id="btnJump">점프</button><button class="btn act" id="btnShoot">거품</button></span>
   </div>
   <div class="pad"><span style="font-size:14px;color:#666">레벨 <select id="lvSel"></select></span> <button class="btn" id="go">시작하기</button></div>
+</div>
+<div class="helpModal" id="helpModal">
+  <div class="helpBox">
+    <div class="helpText">◀▶(또는 화면 아무 데나 짚고 좌/우로 살짝 끌기)로 이동, 점프로 발판을 오르고, 거품으로 적을 가둔 뒤 뛰어들어 터뜨리세요! (화면 오른쪽 아래 큰 원을 눌러도 점프·거품 가능)<br>천장까지 떠오르기 전에 터뜨려야 해요 — 너무 늦으면 적이 더 빠르게 풀려나요.<br>가끔 보이는 사탕을 먹으면 잠깐 스피드·연사·파워 거품·시간정지 같은 능력이 생겨요!</div>
+    <button class="btn" id="helpClose">닫기</button>
+  </div>
 </div>
 <script src="sound.js?v=52"></script>
 <script src="touchfx.js?v=3"></script>
@@ -40,8 +51,21 @@
   var tfx = TouchFX.attach(cv);
   var W = 300, H = 460;
 
+  // 캔버스 위/아래 여백을 미리 추측한 상수(예전엔 230) 대신, 그때그때 실제
+  // 렌더링된 요소를 getBoundingClientRect()로 재서 계산한다 — 상단바/배경음
+  // 줄 높이는 그대로 두고, 안내문(#msg)을 긴 조작법 설명 대신 (?) 팝업으로
+  // 옮긴 만큼 자동으로 더 넓게 씀(테트리스 2인 대전에서 같은 방식으로 이미
+  // 검증됨). #msg~.pad 사이 간격들은 캔버스 크기와 무관하게 항상 일정한
+  // CSS 여백이라 지금 캔버스가 어떤 크기든 상관없이 바로 잴 수 있다.
   function layout() {
-    var w = Math.min(window.innerWidth - 24, (window.innerHeight - 230) * (W / H), 420);
+    var top = cv.getBoundingClientRect().top;
+    var cvBottomNow = cv.getBoundingClientRect().bottom;
+    var msgR = $('msg').getBoundingClientRect();
+    var padctlR = document.querySelector('.padctl').getBoundingClientRect();
+    var padR = document.querySelector('.pad').getBoundingClientRect();
+    var below = (msgR.top - cvBottomNow) + msgR.height + (padctlR.top - msgR.bottom) + padctlR.height + (padR.top - padctlR.bottom) + padR.height + 18;
+    var availH = window.innerHeight - top - below;
+    var w = Math.min(window.innerWidth - 24, availH * (W / H), 420);
     if (w < 220) w = 220;
     cv.style.width = w + 'px'; cv.style.height = (w * H / W) + 'px';
   }
@@ -786,6 +810,38 @@
   loadLevel(0);
   draw();
   last = now(); frame();
+
+  // 상단 바 구석에 (?) 도움말 버튼 추가 — 길게 상시 노출되던 조작법 안내문
+  // (#msg)을 눌렀을 때만 뜨는 팝업으로 옮긴 것(테트리스 2인 대전과 같은
+  // 방식). "소리 켜짐"(addToggle)·배경음 줄(attachBgm)이 전부 자리 잡은
+  // 뒤에 이 함수가 실행돼야(DOMContentLoaded는 문서 끝의 attachBgm()
+  // 호출까지 다 끝난 뒤에 발생) 버튼 순서도 올바르고, 그 다음에 다시 한
+  // 번 layout()을 불러야 최종적으로 늘어난 상단 요소까지 반영한 정확한
+  // 캔버스 크기가 나온다.
+  function initHelp() {
+    var top = document.querySelector('.top');
+    if (top) {
+      var btn = document.createElement('span');
+      btn.id = 'helpBtn';
+      btn.textContent = '？';
+      btn.style.cssText = 'float:right;font-size:15px;font-weight:bold;padding:2px 11px;border:1px solid rgba(255,255,255,.7);border-radius:12px;margin:7px 6px 0 0;cursor:pointer';
+      top.appendChild(btn);
+      var modal = $('helpModal');
+      function open() { modal.className = 'helpModal show'; }
+      function close() { modal.className = 'helpModal'; }
+      function bind(el, fn) {
+        el.addEventListener('touchstart', function (e) { e.preventDefault(); fn(); }, false);
+        el.addEventListener('click', fn, false);
+      }
+      bind(btn, open);
+      bind($('helpClose'), close);
+      modal.addEventListener('click', function (e) { if (e.target === modal) close(); }, false);
+      modal.addEventListener('touchstart', function (e) { if (e.target === modal) { e.preventDefault(); close(); } }, false);
+    }
+    layout();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initHelp, false);
+  else initHelp();
 })();
 </script>
 <script>SFX.attachBgm('a');</script>
