@@ -100,7 +100,7 @@
     <button class="btn gray" id="fbClose">닫기</button>
   </div>
 </div>
-<script src="sound.js?v=51"></script>
+<script src="sound.js?v=52"></script>
 <script>
 (function () {
   var COLS = 10, ROWS = 20;
@@ -545,8 +545,13 @@
     gear.textContent = '⚙';
     gear.style.cssText = 'float:right;font-size:15px;padding:2px 10px;border:1px solid rgba(255,255,255,.7);border-radius:12px;margin:7px 6px 0 0';
     top.appendChild(gear);
+    // sound.js의 attachBgm()이 공통으로 만든 악기 토글(🎹)도 같이 옮긴다
+    // (켜짐/꺼짐 표시는 opacity라 float/margin만 더해도 그대로 유지됨 —
+    // cssText로 통째로 덮어쓰지 않는 이유).
+    var instBtn = bar.querySelector('#bgmInstBtn');
+    if (instBtn) { instBtn.style.float = 'right'; instBtn.style.margin = '7px 6px 0 0'; top.appendChild(instBtn); }
     // 그 다음 sel을 넣고 lab을 그 다음에 넣어야(모두 float:right) 화면에는
-    // "배경음 [드롭다운] ⚙ 소리켜짐" 순서로 보임.
+    // "배경음 [드롭다운] 🎹 ⚙ 소리켜짐" 순서로 보임.
     sel.style.cssText = 'float:right;font-size:12px;padding:1px;max-width:110px;margin:7px 6px 0 0';
     top.appendChild(sel);
     if (lab) { lab.style.cssText = 'float:right;font-size:13px;margin:9px 2px 0 0'; top.appendChild(lab); }

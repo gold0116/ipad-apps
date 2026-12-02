@@ -434,9 +434,29 @@
   // 수 없다 — 그래서 waitLoad 대신 악기 하나만 보는 loader.loaded(variable)을
   // 직접 폴링해 악기마다 따로 상태를 매긴다.
   var wafState = {};
+  // WebAudioFontPlayer 엔진 자체(vendor/webaudiofont/WebAudioFontPlayer.js,
+  // 124KB)는 원래 피아노 페이지에만 <script> 태그로 정적으로 걸려 있었음
+  // (그래서 다른 게임은 "그 스크립트가 아예 없어서" 자동으로 사각파로
+  // 돌아가던 것). 배경음 악기 토글(🎹)을 모든 게임 공통으로 넣으면서,
+  // 이 핵심 엔진 자체도 처음 필요해질 때(실제로 피아노를 고를 때)만
+  // 동적으로 <script> 태그를 추가해 불러오도록 바꿈 — 안 쓰는 페이지는
+  // 여전히 한 바이트도 안 받음(지연 로딩 원칙 유지).
+  var wafScriptRequested = false;
   function wafInit() {
     if (wafPlayer || wafFailed || !ctx) return;
-    if (typeof WebAudioFontPlayer === 'undefined') { wafFailed = true; return; }
+    if (typeof WebAudioFontPlayer === 'undefined') {
+      if (!wafScriptRequested) {
+        wafScriptRequested = true;
+        try {
+          var s = document.createElement('script');
+          s.src = 'vendor/webaudiofont/WebAudioFontPlayer.js?v=1';
+          s.onerror = function () { wafFailed = true; };
+          document.head.appendChild(s);
+        } catch (e) { wafFailed = true; }
+      }
+      return; // 아직 로딩 중 — 배경음악 재생 중에는 mtone()이 매 음표마다
+              // wafEnsureInstrument를 다시 부르므로 로딩이 끝나면 자연히 이어짐.
+    }
     try { wafPlayer = new WebAudioFontPlayer(); } catch (e) { wafFailed = true; }
   }
   function wafEnsureInstrument(id) {
@@ -883,6 +903,35 @@
     sel.onchange = function () { apply(sel.value, true); };
     loadSong('b', 'bradinsky.json', function (ok) { if (ok) { add('b', '음악 B'); applySaved(); } });
     applySaved();
+
+    // "배경음" 오른쪽에 전체 게임 공통 악기 토글(🎹)을 추가 — 기본은
+    // 사각파 오실레이터 그대로, 탭하면 피아노(WebAudioFont 고음질 샘플,
+    // "내 음악" 재생에 쓰는 것과 같은 SFX.setMusicInstrument API 재사용)로
+    // 배경음악을 들을 수 있음. 게임마다 따로가 아니라 기기 전체 공통
+    // 취향으로 보고 localStorage 키 하나로 기억. 음량/악기 전환 자체는
+    // mtone()이 매 음표마다 bgInstrument를 직접 읽어 즉시 반영하므로(재생
+    // 재시작 불필요) 그냥 변수만 바꾸면 됨 — wafEnsureInstrument는 그
+    // 안에서도 다시 호출되니(이미 로딩 중/완료면 아무 일도 안 함) 여기서
+    // 미리 한 번 걸어두는 건 그냥 로딩을 조금 더 일찍 시작해 두는 정도.
+    var instKey = 'bgmInstrument';
+    var instOn = false;
+    try { instOn = localStorage.getItem(instKey) === 'piano'; } catch (e) {}
+    var instBtn = document.createElement('span');
+    instBtn.id = 'bgmInstBtn';
+    instBtn.textContent = '🎹';
+    instBtn.style.cssText = 'cursor:pointer;font-size:15px;padding:2px 6px;margin-right:8px;border-radius:8px;display:inline-block';
+    function applyInst() {
+      bgInstrument = instOn ? 'piano' : null;
+      if (bgInstrument) { wafEnsureInstrument(bgInstrument); reconnectBgInstBus(); }
+      instBtn.style.opacity = instOn ? '1' : '0.4'; // 켜짐/꺼짐 표시(배경색 대신 투명도 — 바 색이 바뀌는 페이지에서도 그대로 보임)
+    }
+    instBtn.onclick = function () {
+      instOn = !instOn;
+      try { localStorage.setItem(instKey, instOn ? 'piano' : 'off'); } catch (e) {}
+      applyInst();
+    };
+    bar.insertBefore(instBtn, sel.nextSibling);
+    applyInst();
   }
 
   window.SFX = {
@@ -897,7 +946,7 @@
       }
       if (FX[name]) FX[name]();
     },
-    version: 51,
+    version: 52,
     // ---- 리듬 게임 / MIDI 미리 듣기용 곡 시계 ----
     now: function () { return ctx ? ctx.currentTime : -1; },
     ready: function () { return !!ctx && (!ctx.state || ctx.state === 'running'); },
@@ -944,7 +993,7 @@
     setLoop: function (v) { loopOn = !!v; if (loopOn) ended = false; },
     onMusicEnd: function (cb) { endCb = cb; },
     isPlaying: function () { return playing; },
-    info: function () { return { version: 51, supported: !!AC, started: !!ctx, state: ctx ? (ctx.state || '(없음)') : '(아직 없음)', muted: muted, music: playing, wanted: wanted, musicMuted: musicMuted }; },
+    info: function () { return { version: 52, supported: !!AC, started: !!ctx, state: ctx ? (ctx.state || '(없음)') : '(아직 없음)', muted: muted, music: playing, wanted: wanted, musicMuted: musicMuted }; },
     isMuted: function () { return muted; },
     setMuted: function (v) {
       muted = !!v; try { localStorage.setItem('sfxMuted', muted ? '1' : '0'); } catch (e) {}
