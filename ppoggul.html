@@ -35,7 +35,7 @@
 </div>
 <div class="helpModal" id="helpModal">
   <div class="helpBox">
-    <div class="helpText">◀▶(또는 화면 아무 데나 짚고 좌/우로 살짝 끌기)로 이동, 점프로 발판을 오르고, 거품으로 적을 가둔 뒤 뛰어들어 터뜨리세요! (화면 오른쪽 아래 큰 원을 눌러도 점프·거품 가능)<br>천장까지 떠오르기 전에 터뜨려야 해요 — 너무 늦으면 적이 더 빠르게 풀려나요.<br>가끔 보이는 사탕을 먹으면 잠깐 스피드·연사·파워 거품·시간정지 같은 능력이 생겨요!</div>
+    <div class="helpText">◀▶(또는 화면 아무 데나 짚고 좌/우로 살짝 끌기)로 이동, 점프로 발판을 오르고, 거품으로 적을 가둔 뒤 뛰어들어 터뜨리세요! (화면 오른쪽 아래 큰 원을 눌러도 점프·거품 가능)<br>천장까지 떠오르기 전에 터뜨려야 해요 — 너무 늦으면 적이 더 빠르게 풀려나요.<br>점프해서 거품 위로 떨어지면 터지지 않고 발판처럼 밟고 올라설 수 있어요(서 있다가 그냥 닿으면 터짐) — 가까이 모인 거품은 하나만 터뜨려도 연쇄로 같이 터져요.<br>가끔 보이는 사탕을 먹으면 잠깐 스피드·연사·파워 거품·시간정지 같은 능력이 생겨요!</div>
     <button class="btn" id="helpClose">닫기</button>
   </div>
 </div>
@@ -365,7 +365,7 @@
   var speedBuffT = 0, rapidBuffT = 0, powerBuffT = 0, freezeT = 0;
 
   function resetPlayer() {
-    player = { x: W / 2, y: GROUND_Y - PLAYER_R, vx: 0, vy: 0, r: PLAYER_R, dir: 1, grounded: true };
+    player = { x: W / 2, y: GROUND_Y - PLAYER_R, vx: 0, vy: 0, r: PLAYER_R, dir: 1, grounded: true, prevY: GROUND_Y - PLAYER_R, standingBubble: null };
   }
   function loadLevel(idx) {
     var lv = buildLevel(idx);
@@ -429,7 +429,7 @@
   function doJump() {
     if (state !== 'run') { newGame(); return; }
     jumpFlashT = 1;
-    if (player.grounded) { player.vy = JUMP_VY; player.grounded = false; SFX.play('jump'); }
+    if (player.grounded) { player.vy = JUMP_VY; player.grounded = false; player.standingBubble = null; SFX.play('jump'); }
   }
   function doShoot() {
     if (state !== 'run') { newGame(); return; }
@@ -512,8 +512,28 @@
       b.vx *= 0.9; b.x += b.vx * dt; b.y += b.vy * dt;
       if (b.y <= CEILING_Y) { b.y = CEILING_Y; b.vy = 0; } else { b.vy = FLOAT_SPEED; }
       b.floatWaitT -= dt;
-      if (circleHit(player.x, player.y, player.r, b.x, b.y, b.r)) { popChain(b); continue; }
+      // 거품 위에 이미 올라서 있는 중이면(player.standingBubble, 위 step()의
+      // carry 로직이 매 프레임 처리) 여기서는 손대지 않고 그냥 둔다(안
+      // 그러면 겹친 상태라 매 프레임 터뜨리는 꼴이 됨). 그 외엔 "공중에서
+      // (땅/발판에 서 있지 않은 채) 떨어지는 중에 거품 윗면을 위에서
+      // 뚫고 들어온" 경우에만(일반 발판과 같은 한 방향 통행 규칙) 터뜨리는
+      // 대신 올라타게 하고, 그 밖의 모든 접촉(서 있다가 걸어 들어가거나,
+      // 옆/아래에서 부딪히거나, 뛰어오르는 중일 때)은 지금까지처럼 터뜨림.
+      if (player.standingBubble === b) {
+        // 계속 타는 중 — 아무 것도 안 함.
+      } else {
+        var surfaceY = b.y - b.r;
+        var withinX = player.x + player.r > b.x - b.r && player.x - player.r < b.x + b.r;
+        var landing = !player.grounded && player.vy >= 0 && withinX &&
+          player.prevY + player.r <= surfaceY + 1 && player.y + player.r >= surfaceY - 1;
+        if (landing) {
+          player.y = surfaceY - player.r; player.vy = 0; player.grounded = true; player.standingBubble = b;
+        } else if (circleHit(player.x, player.y, player.r, b.x, b.y, b.r)) {
+          popChain(b); continue;
+        }
+      }
       if (b.floatWaitT <= 0) {
+        if (player.standingBubble === b) player.standingBubble = null;
         if (b.enemy) {
           b.enemy.state = 'walk'; b.enemy.angry = true; b.enemy.x = b.x; b.enemy.y = b.y - b.enemy.r;
           b.enemy.vy = 0; SFX.play('rotate');
@@ -590,6 +610,26 @@
     var target = (leftHeld && !rightHeld) ? -maxVx : (rightHeld && !leftHeld) ? maxVx : 0;
     player.vx = target;
     if (target < 0) player.dir = -1; else if (target > 0) player.dir = 1;
+    // 거품을 발판처럼 밟고 서 있는 중이면(player.standingBubble), 중력을
+    // 적용하기 전에 먼저 그 거품과 같이 움직인다 — 거품이 천천히 떠오르는
+    // 걸 타고 올라가는 느낌을 주기 위함. 발 디딘 거품이 그새 터지거나(연쇄
+    // 팡 등) 시간 초과로 사라졌으면, 또는 좌우로 걸어서 거품 폭 밖으로
+    // 벗어났으면 내려놓는다(이후 아래 stepBody의 중력이 이어서 처리).
+    if (player.standingBubble) {
+      var sb = player.standingBubble;
+      if (sb.popped || bubbles.indexOf(sb) < 0) {
+        player.standingBubble = null;
+      } else {
+        player.x += sb.vx * dt;
+        player.y = sb.y - sb.r - player.r;
+        if (player.x + player.r > sb.x - sb.r && player.x - player.r < sb.x + sb.r) {
+          player.vy = 0; player.grounded = true;
+        } else {
+          player.standingBubble = null;
+        }
+      }
+    }
+    player.prevY = player.y;
     stepBody(player, dt, platforms);
     stepBubbles(dt);
     stepEnemies(dt);
