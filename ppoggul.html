@@ -35,7 +35,7 @@
 </div>
 <div class="helpModal" id="helpModal">
   <div class="helpBox">
-    <div class="helpText">◀▶(또는 화면 아무 데나 짚고 좌/우로 살짝 끌기)로 이동, 점프로 발판을 오르고, 거품으로 적을 가둔 뒤 뛰어들어 터뜨리세요! (화면 오른쪽 아래 큰 원을 눌러도 점프·거품 가능)<br>거품은 가까이에서만 닿고(사정거리가 짧음) 연달아 빠르게 쏘지 못해요 — 적에게 다가가서 싸워야 해요. 뜬 거품은 가둔 적이 없어도 시간이 지나면 저절로 터져요.<br>천장까지 떠오르기 전에 터뜨려야 해요 — 너무 늦으면 적이 더 빠르게 풀려나요.<br>점프해서 거품 위로 떨어지면 터지지 않고 발판처럼 밟고 올라설 수 있어요(서 있다가 그냥 닿으면 터짐) — 가까이 모인 거품은 하나만 터뜨려도 연쇄로 같이 터져요.<br>가끔 보이는 사탕을 먹으면 잠깐 스피드·연사(쏘는 간격↓)·파워(거품 크기+사정거리↑)·시간정지 같은 능력이 생겨요!</div>
+    <div class="helpText">◀▶(또는 화면 아무 데나 짚고 좌/우로 살짝 끌기)로 이동, 점프로 발판을 오르고, 거품으로 적을 가둔 뒤 뛰어들어 터뜨리세요! (화면 오른쪽 아래 큰 원을 눌러도 점프·거품 가능)<br>거품은 가까이에서만 닿고(사정거리가 짧음) 연달아 빠르게 쏘지 못해요 — 적에게 다가가서 싸워야 해요. 뜬 거품은 가둔 적이 없어도 시간이 지나면 저절로 터져요.<br>천장까지 떠오르기 전에 터뜨려야 해요 — 너무 늦으면 적이 더 빠르게 풀려나요.<br>점프해서 거품 위로 떨어지면 터지지 않고 발판처럼 밟고 올라설 수 있어요(서 있다가 그냥 닿으면 터짐) — 가까이 모인 거품은 하나만 터뜨려도 연쇄로 같이 터져요.<br>가끔 보이는 사탕을 먹으면 잠깐 스피드·연사(쏘는 간격↓)·파워(거품 크기+사정거리↑)·시간정지 같은 능력이 생겨요!<br>한 레벨에서 너무 오래 머물면 경고음과 함께 사신 유령이 나타나요 — 벽을 무시하고 느릿느릿 쫓아오고 절대 죽일 수 없으니, 닿기 전에 레벨을 깨거나 피해 다니세요(맞으면 목숨을 잃고 유령은 사라져요).</div>
     <button class="btn" id="helpClose">닫기</button>
   </div>
 </div>
@@ -50,7 +50,7 @@
     <button class="btn gray" id="customCloseBtn" style="display:block;width:100%;margin-top:8px;">닫기</button>
   </div>
 </div>
-<script src="sound.js?v=52"></script>
+<script src="sound.js?v=53"></script>
 <script src="touchfx.js?v=3"></script>
 <script>
 (function () {
@@ -552,6 +552,7 @@
     customPlayerStart = built.playerStart;
     resetPlayer();
     speedBuffT = 0; rapidBuffT = 0; powerBuffT = 0; freezeT = 0;
+    resetLevelPressure();
   }
   function startCustomSession(levels, startIdx) {
     customSessionLevels = levels; customStartIdx = startIdx;
@@ -670,6 +671,49 @@
   var shootCdT = 0, mouthT = 0, iframeT = 0;
   var speedBuffT = 0, rapidBuffT = 0, powerBuffT = 0, freezeT = 0;
 
+  // ---- 시간초과 유령(사용자 요청, 원작 "사신" 참고) ----
+  // 레벨을 일정 시간 안에 못 깨면 경고음과 함께 등장 — 화면 가운데서
+  // 느릿느릿 플레이어 쪽으로 떠오고(중력/벽 무시), 닿으면 목숨을 잃게
+  // 만들지만 거품으로 가두거나 터뜨릴 수는 없는(죽일 수 없는) 유닛.
+  // 레벨 클리어/목숨 손실 시 사라지고 타이머도 다시 시작됨.
+  var LEVEL_TIME_LIMIT_MS = 28000, GHOST_SPEED = 0.028, GHOST_R = 15;
+  var levelElapsedT = 0, ghost = null;
+  function resetLevelPressure() {
+    ghost = null; levelElapsedT = 0;
+    try { SFX.setTempo(1); } catch (e) {}
+  }
+  function spawnGhost() {
+    ghost = { x: W / 2, y: H / 2, r: GHOST_R, bob: 0 };
+    SFX.play('siren');
+    try { SFX.setTempo(1.5); } catch (e) {}
+  }
+  function stepGhost(dt) {
+    levelElapsedT += dt;
+    if (!ghost && levelElapsedT >= LEVEL_TIME_LIMIT_MS) spawnGhost();
+    if (!ghost) return;
+    var dx = player.x - ghost.x, dy = player.y - ghost.y, d = Math.sqrt(dx * dx + dy * dy);
+    if (d > 1) { ghost.x += (dx / d) * GHOST_SPEED * dt; ghost.y += (dy / d) * GHOST_SPEED * dt; }
+    ghost.bob += dt * 0.003;
+    if (iframeT <= 0 && circleHit(player.x, player.y, player.r, ghost.x, ghost.y, ghost.r)) onHit();
+  }
+  function drawGhost() {
+    if (!ghost) return;
+    var pulse = 0.72 + Math.sin(now() / 260) * 0.14, bobY = Math.sin(ghost.bob) * 3, r = ghost.r;
+    ctx.save(); ctx.translate(ghost.x, ghost.y + bobY); ctx.globalAlpha = pulse;
+    ctx.fillStyle = '#eef2ff'; ctx.strokeStyle = 'rgba(80,60,120,.55)'; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, -r * 0.1, r, Math.PI, 0, false);
+    ctx.lineTo(r, r * 0.7);
+    ctx.quadraticCurveTo(r * 0.66, r * 0.4, r * 0.33, r * 0.7);
+    ctx.quadraticCurveTo(0, r * 0.4, -r * 0.33, r * 0.7);
+    ctx.quadraticCurveTo(-r * 0.66, r * 0.4, -r, r * 0.7);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.globalAlpha = 1; ctx.fillStyle = '#2a2a3a';
+    ctx.beginPath(); ctx.arc(-r * 0.32, -r * 0.15, r * 0.16, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(r * 0.32, -r * 0.15, r * 0.16, 0, 6.2832); ctx.fill();
+    ctx.restore();
+  }
+
   // ---- 커스텀 맵(사용자가 붙여넣는 WxH 타일맵) ----
   // 손으로 만든 14개 레벨(LEVELS)과 물리는 완전히 같다 — '#'은 위에서만
   // 밟히는 일방통행 발판(stepBody를 그대로 재사용, 아래에서 점프하면 뚫고
@@ -725,6 +769,7 @@
     platforms = lv.platforms; enemies = lv.enemies; candies = lv.candies;
     bubbles = []; fruits = []; resetPlayer();
     speedBuffT = 0; rapidBuffT = 0; powerBuffT = 0; freezeT = 0;
+    resetLevelPressure();
   }
   function newGame() {
     var selIdx = parseInt($('lvSel').value, 10); if (isNaN(selIdx)) selIdx = 0;
@@ -749,6 +794,9 @@
     lives--; iframeT = IFRAME_MS; shakeT = 1;
     SFX.musicStop(true); SFX.play('hit');
     burst(player.x, player.y, ['#ff6b6b', '#fff'], 10);
+    // 사용자 요청: 목숨을 잃으면(유령에게 맞았든 적에게 맞았든) 유령은
+    // 사라지고 레벨 시간 압박도 다시 시작됨(재도전에 숨 돌릴 틈을 줌).
+    resetLevelPressure();
     if (lives <= 0) { over(); return; }
     resetPlayer();
     $('msg').textContent = '목숨 하나 잃음! 남은 목숨 ' + lives;
@@ -1056,6 +1104,7 @@
     if (customMode) stepEnemiesCustom(dt); else stepEnemies(dt);
     stepFruits(dt);
     stepCandies(dt);
+    stepGhost(dt);
     if (enemies.length === 0) onLevelClear();
   }
 
@@ -1208,6 +1257,7 @@
     for (i = 0; i < candies.length; i++) drawCandy(candies[i]);
     for (i = 0; i < enemies.length; i++) if (enemies[i].state === 'walk') drawEnemy(enemies[i]);
     for (i = 0; i < bubbles.length; i++) drawBubble(bubbles[i]);
+    drawGhost();
     if (state === 'run') drawPlayer();
     for (i = 0; i < particles.length; i++) {
       var p = particles[i];
