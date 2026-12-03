@@ -371,16 +371,17 @@
   // 파싱된 맵(cols x rows, '#'/'.')을 실제 플레이 가능한 레벨로 변환.
   // 스크롤 없이 지금 캔버스(W x H) 안에 전부 들어오게 칸 크기를 그때그때
   // 계산해서 맞춘다(사용자 결정: 맵이 아무리 커도 스크롤 카메라 대신 칸을
-  // 작게 그려 한 화면에 전부 보여줌). 사용자 확인: 맵의 세로 1칸은
-  // 가로 1칸의 "반칸" 느낌으로 설계된 것이라 정사각형이 아니라 가로로
-  // 넓적한 칸이다 — 폭/높이 중 더 빡빡한 쪽에 맞춰 칸 크기를 정하고
-  // 항상 가로:세로=2:1 비율을 지킨 다음, 남는 공간만큼 가운데로 모은다.
+  // 작게 그려 한 화면에 전부 보여줌). 칸은 정사각형(가로:세로=1:1) —
+  // 처음엔 세로를 가로의 절반(2:1)으로 만들었는데, 사용자가 실제로 보고
+  // "벽돌 세로 4개가 1유닛이 됐는데 2개가 1유닛이어야 한다"고 정정해줘서
+  // 칸 높이를 2배로(=정사각형) 고침. 폭/높이 중 더 빡빡한 쪽에 맞춰 칸
+  // 크기를 정하고, 남는 공간만큼 가운데로 모은다.
   function buildCustomLevel(lv) {
     mapCols = lv.cols; mapRows = lv.rows;
     var availTop = 28, availBottom = H - 6; // HUD(높이 24) 바로 아래 ~ 바닥 여백
     var availH = availBottom - availTop, availW = W;
-    mapCellW = Math.min(availW / mapCols, availH / (mapRows * 0.5));
-    mapCellH = mapCellW / 2;
+    mapCellW = Math.min(availW / mapCols, availH / mapRows);
+    mapCellH = mapCellW;
     var mapPixW = mapCols * mapCellW, mapPixH = mapRows * mapCellH;
     mapOffsetX = (availW - mapPixW) / 2;
     mapTop = availTop + (availH - mapPixH) / 2;
@@ -543,6 +544,7 @@
   // 진행(newGame/loadLevel) 대신 이 커스텀 세션(loadCustomLevel)을 계속
   // 이어갈지 가리키는 용도일 뿐이다.
   var customMode = false, customActive = null, customLevels = [], customPlayerStart = null;
+  var CUSTOM_MAP_STORAGE_KEY = 'ppogulCustomMapText'; // "내 음악"처럼 기기에 저장해 리로드해도 유지
   // 붙여넣어 파싱된 전체 세트(customLevels)와는 별개로, "지금 진행 중인 세션"을
   // 추적 — 레벨 클리어 때 다음 레벨로, 다시 시작할 때 처음 고른 레벨로 돌아갈
   // 때 쓴다(모달의 customLevels는 다시 열 때마다 덮어써질 수 있어서 분리).
@@ -1110,15 +1112,21 @@
       cModal.addEventListener('click', function (e) { if (e.target === cModal) closeCustom(); }, false);
       cModal.addEventListener('touchstart', function (e) { if (e.target === cModal) { e.preventDefault(); closeCustom(); } }, false);
 
-      bind($('customParseBtn'), function () {
-        var text = $('customMapInput').value;
+      // 파싱해서 드롭다운/상태 문자열을 갱신 — "불러오기" 버튼과, 페이지를
+      // 새로 열었을 때 저장된 텍스트를 자동으로 복원하는 쪽 둘 다 이 함수를
+      // 공유한다. 성공하면(레벨이 하나라도 인식되면) "내 음악" 배경음
+      // 설정처럼 기기 localStorage에 원문 그대로 저장해 둬서, 페이지를
+      // 새로고침해도 다시 입력할 필요 없게 한다.
+      function refreshCustomLevelList(text, fromSaved) {
         customLevels = parseCustomMaps(text);
         var sel = $('customLvPick'), startBtn = $('customStartBtn'), status = $('customStatus');
         sel.innerHTML = '';
         if (customLevels.length === 0) {
           sel.style.display = 'none'; startBtn.style.display = 'none';
-          status.style.color = '#e5484d';
-          status.textContent = '인식된 레벨이 없어요 — 머리글(=== Level N (WxH, walls=K) ===)과 칸 줄 형식을 확인해 주세요.';
+          if (text) {
+            status.style.color = '#e5484d';
+            status.textContent = '인식된 레벨이 없어요 — 머리글(=== Level N (WxH, walls=K) ===)과 칸 줄 형식을 확인해 주세요.';
+          }
           return;
         }
         var i, o;
@@ -1130,7 +1138,11 @@
         sel.style.display = customLevels.length > 1 ? 'block' : 'none';
         startBtn.style.display = 'block';
         status.style.color = '#2a7a3a';
-        status.textContent = customLevels.length + '개 레벨 인식됨.';
+        status.textContent = customLevels.length + '개 레벨 인식됨.' + (fromSaved ? ' (이전에 저장된 맵을 불러왔어요)' : '');
+        try { localStorage.setItem(CUSTOM_MAP_STORAGE_KEY, text); } catch (e) {}
+      }
+      bind($('customParseBtn'), function () {
+        refreshCustomLevelList($('customMapInput').value, false);
       });
       bind($('customStartBtn'), function () {
         if (customLevels.length === 0) return;
@@ -1138,6 +1150,14 @@
         startCustomSession(customLevels, idx);
         closeCustom();
       });
+      // 저장된 맵 텍스트가 있으면 textarea를 채우고 바로 파싱까지 해서,
+      // "불러오기"를 다시 누르지 않아도 레벨 목록/시작 버튼이 바로 보이게.
+      var savedMapText = '';
+      try { savedMapText = localStorage.getItem(CUSTOM_MAP_STORAGE_KEY) || ''; } catch (e) {}
+      if (savedMapText) {
+        $('customMapInput').value = savedMapText;
+        refreshCustomLevelList(savedMapText, true);
+      }
     }
     layout();
   }
