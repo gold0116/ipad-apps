@@ -60,7 +60,15 @@
 
   var cv = $('cv'), ctx = cv.getContext('2d');
   var tfx = TouchFX.attach(cv);
-  var W = 300, H = 460;
+  // 기존 14레벨은 300x460(세로) 캔버스를 쓰고, 커스텀 맵은 정사각형
+  // 캔버스를 쓴다(사용자 확인: "벽돌 2칸=캐릭터 키높이" 비율을 제대로
+  // 보여주려면 게임 화면 자체가 1:1이어야 하고, 지금은 위/아래 여백이
+  // 너무 많이 남음) — setCanvasMode()가 모드 전환 시 W/H/캔버스 실제
+  // 해상도/터치 영역을 전부 다시 맞춘다. W/H는 더 이상 고정값이 아니라
+  // 지금 모드에 따라 바뀌는 값이라, 이걸 참조하는 코드(드로잉/터치 좌표
+  // 변환/레이아웃)는 전부 "그때그때" 다시 읽어서 자동으로 맞게 동작한다.
+  var HAND_W = 300, HAND_H = 460, CUSTOM_W = 300, CUSTOM_H = 300;
+  var W = HAND_W, H = HAND_H;
 
   // 캔버스 위/아래 여백을 미리 추측한 상수(예전엔 230) 대신, 그때그때 실제
   // 렌더링된 요소를 getBoundingClientRect()로 재서 계산한다 — 상단바/배경음
@@ -68,6 +76,8 @@
   // 옮긴 만큼 자동으로 더 넓게 씀(테트리스 2인 대전에서 같은 방식으로 이미
   // 검증됨). #msg~.pad 사이 간격들은 캔버스 크기와 무관하게 항상 일정한
   // CSS 여백이라 지금 캔버스가 어떤 크기든 상관없이 바로 잴 수 있다.
+  // 커스텀(정사각형) 모드에서는 "좌우 페이지 여백이 너무 남는다"는 피드백
+  // 으로 가로 폭 상한을 더 넉넉하게 둔다(기존 14레벨의 420 상한은 그대로).
   function layout() {
     var top = cv.getBoundingClientRect().top;
     var cvBottomNow = cv.getBoundingClientRect().bottom;
@@ -76,7 +86,8 @@
     var padR = document.querySelector('.pad').getBoundingClientRect();
     var below = (msgR.top - cvBottomNow) + msgR.height + (padctlR.top - msgR.bottom) + padctlR.height + (padR.top - padctlR.bottom) + padR.height + 18;
     var availH = window.innerHeight - top - below;
-    var w = Math.min(window.innerWidth - 24, availH * (W / H), 420);
+    var capPx = customMode ? 640 : 420;
+    var w = Math.min(window.innerWidth - 24, availH * (W / H), capPx);
     if (w < 220) w = 220;
     cv.style.width = w + 'px'; cv.style.height = (w * H / W) + 'px';
   }
@@ -166,8 +177,10 @@
   // 추가한다(아래 작은 물리 버튼도 그대로 둬서 편한 쪽을 쓰면 됨). 이 영역은
   // 드래그와 동시에(서로 다른 손가락으로) 눌러도 서로 간섭하지 않아야 하므로,
   // 드래그는 반드시 identifier로만 추적하고 영역 탭은 매 손가락마다 따로 판정한다.
-  var JUMP_ZONE = { x: W - 40, y: GROUND_Y - 94, r: 36 };
-  var SHOOT_ZONE = { x: W - 40, y: GROUND_Y - 14, r: 36 };
+  // 고정값이 아니라 setCanvasMode()가 지금 모드(기존 발판/정사각형 커스텀)에
+  // 맞게 다시 계산해 넣는다 — 처음엔 기존 발판 기준 위치로 초기화.
+  var JUMP_ZONE = { x: HAND_W - 40, y: GROUND_Y - 94, r: 36 };
+  var SHOOT_ZONE = { x: HAND_W - 40, y: GROUND_Y - 14, r: 36 };
   function inZone(p, z) { var dx = p.x - z.x, dy = p.y - z.y; return dx * dx + dy * dy <= z.r * z.r; }
   function tryZoneTap(p) {
     if (inZone(p, JUMP_ZONE)) { doJump(); return true; }
@@ -385,11 +398,18 @@
     var mapPixW = mapCols * mapCellW, mapPixH = mapRows * mapCellH;
     mapOffsetX = (availW - mapPixW) / 2;
     mapTop = availTop + (availH - mapPixH) / 2;
-    // 점프 한 번으로 세로 5칸까지 오를 수 있게(사용자 확인: 이 맵들은
-    // "점프하면 5번째 칸까지 올라갈 수 있어서 4번째 칸을 바닥으로 만들었다"
-    // 는 기준으로 설계됨). 공용 GRAVITY는 그대로 두고, 맵마다 칸 크기가
-    // 달라서 점프 속도만 이 맵의 칸 높이에 맞게 다시 계산한다.
-    customJumpVy = -Math.sqrt(2 * GRAVITY * 5 * mapCellH);
+    // 점프 한 번으로 세로 5칸(벽돌4+발판1)까지 오를 수 있게(사용자 확인:
+    // 이 맵들은 "점프하면 5번째 칸까지 올라갈 수 있어서 4번째 칸을
+    // 바닥으로 만들었다"는 기준으로 설계됨). 처음엔 최고점이 정확히 5칸인
+    // 높이로 맞췄는데, 그러면 착지 순간이 딱 한 프레임의 여유도 없는
+    // "칼끝" 타이밍이라 실제로는 못 올라가는 경우가 있었음(사용자 확인) —
+    // 기존 14레벨도 "한 층만 오를 수 있게" 맞추면서 실제 최고 높이를
+    // 필요한 높이의 1.5배로 뒀던 것(98px vs ROW_GAP 65px)과 같은 여유를
+    // 줘서, 최고점을 5칸이 아니라 5*1.5=7.5칸 높이로 계산한다(공용 GRAVITY는
+    // 그대로, 맵마다 칸 크기가 달라서 점프 속도만 이 맵의 칸 높이에 맞게
+    // 다시 계산).
+    var JUMP_REACH_ROWS = 5, JUMP_MARGIN = 1.5;
+    customJumpVy = -Math.sqrt(2 * GRAVITY * JUMP_REACH_ROWS * JUMP_MARGIN * mapCellH);
     var wallsArr = [], r, c, row, y, c0, i;
     var wallGrid = []; // 스폰 위치 찾기에만 쓰는 임시 값(충돌 판정에는 안 씀)
     for (r = 0; r < mapRows; r++) {
@@ -405,8 +425,16 @@
           // 기존 손설계 14레벨(LEVELS)과 완전히 같은 "위에서만 밟히는"
           // 일방통행 발판 — 아래에서 점프하면 그냥 뚫고 올라가고, 떨어질
           // 때만 걸려서 선다(사용자 확인: "옆 통로로 돌아갈 필요 없이
-          // 점프로 뚫고 올라가는 구조"). stepBody()를 그대로 재사용한다.
-          wallsArr.push({ x: mapOffsetX + c0 * mapCellW, y: y, w: (c - c0) * mapCellW, h: mapCellH, wall: true });
+          // 점프로 뚫고 올라가는 구조"). stepBodyCustom()이 세로는 이
+          // 규칙을 그대로 쓴다. 다만 맨 위 줄(r===0)은 "세계의 맨 위
+          // 경계" 자체라 예외 — 거기까지 일방통행으로 뚫고 올라가 버리면
+          // 그 위(맵 밖)에서 가로 폭 전체짜리 벽과 "겹친" 걸로 잘못
+          // 판정돼 좌우로 엉뚱하게 튕겨나가는 버그가 있었음(Playwright로
+          // 재현: 계속 올라가다 갑자기 왼쪽/오른쪽 끝으로 순간이동). 맨
+          // 위 줄만 ceiling:true로 표시해 아래서도 못 뚫는 진짜 천장으로
+          // 만들어 애초에 그 위로 못 올라가게 막는다(다른 내부 구분벽은
+          // 그대로 일방통행 유지 — 그게 핵심 공략 수단이라 안 건드림).
+          wallsArr.push({ x: mapOffsetX + c0 * mapCellW, y: y, w: (c - c0) * mapCellW, h: mapCellH, wall: true, ceiling: r === 0 });
         } else c++;
       }
     }
@@ -486,6 +514,7 @@
   function startCustomSession(levels, startIdx) {
     customSessionLevels = levels; customStartIdx = startIdx;
     score = 0; lives = 3; state = 'run';
+    setCanvasMode(true); // buildCustomLevel()이 새 W/H를 보고 칸 크기를 계산하므로 레벨 로드 전에 전환
     loadCustomLevel(startIdx);
     $('msg').textContent = '커스텀 맵 Level ' + customActive.level + ' · 적 ' + enemies.length + '마리를 모두 가둬서 터뜨리세요';
     $('go').textContent = '다시 시작';
@@ -528,6 +557,69 @@
     return null;
   }
 
+  // ---- 커스텀 맵 전용 물리: 세로는 일방통행 발판(stepBody와 동일), 가로는
+  // 진짜 벽(사용자 확인: "옆이 벽으로 막힌 경우엔 갈 수 없어야 해") ----
+  // stepBody()는 가로 충돌을 전혀 안 보는데(발판은 옆으로 안 막는 얇은
+  // 선반이라는 전제), 커스텀 맵은 '#'이 옆에서 보면 진짜 벽이라 가로는
+  // 항상 막혀야 한다. 세로는 여전히 "떨어질 때만 걸리는" 방식 그대로 —
+  // 위로 점프할 땐 천장처럼 막지 않고 뚫고 지나간다(돌아갈 필요 없음).
+  // 가로 막힘도 떨어질 때와 같은 이유로 prevX 기준 "건너뜀" 검사를 써서
+  // 빠르게 움직여도 벽을 뚫고 지나가는 터널링을 막는다.
+  function stepBodyCustom(e, dt, walls) {
+    var prevX = e.x, prevY = e.y, i, w;
+    e.vy += GRAVITY * dt;
+    e.x += e.vx * dt;
+    // 가로 충돌: 겹친 "양"이 아니라 어느 쪽에서 왔는지(prevX가 벽 중심의
+    // 좌/우 어디였는지)로 밀어낼 방향을 정한다. 처음엔 겹친 정도가 더
+    // 작은 쪽으로 미는 방식을 썼는데, 그러면 벽이 맵 가장자리(바로 뒤가
+    // 존재하지 않는 바깥)에 있을 때 계속 눌려 깊게 겹치면 오히려 바깥으로
+    // 밀려나는 버그가 있었음(Playwright로 재현: 오른쪽 벽을 계속 누르고
+    // 있으니 캔버스 가장자리까지 밀려나 벽 충돌이 사실상 무력화됨). 중심
+    // 기준 방향 판정은 한 번 한쪽으로 밀려나면 계속 그 쪽(중심보다 작은/
+    // 큰 쪽)에 머물러서 지속적으로 눌려도 안정적이다.
+    for (i = 0; i < walls.length; i++) {
+      w = walls[i];
+      if (w.ceiling) continue; // 천장(맨 위 줄)은 가로 폭 전체짜리라 "옆"이 없음 — 가로 막힘 대상에서 제외
+      if (e.y + e.r <= w.y || e.y - e.r >= w.y + w.h) continue;
+      if (e.x + e.r > w.x && e.x - e.r < w.x + w.w) {
+        if (prevX <= w.x + w.w / 2) e.x = w.x - e.r; else e.x = w.x + w.w + e.r;
+        e.vx = 0;
+      }
+    }
+    e.y += e.vy * dt;
+    e.grounded = false;
+    if (e.vy > 0) {
+      for (i = 0; i < walls.length; i++) {
+        w = walls[i];
+        if (prevY + e.r <= w.y && e.y + e.r >= w.y && e.x + e.r > w.x && e.x - e.r < w.x + w.w) {
+          e.y = w.y - e.r; e.vy = 0; e.grounded = true; break;
+        }
+      }
+    } else if (e.vy < 0) {
+      // 맨 위 줄(ceiling)만 진짜 천장 — 거기로는 못 뚫고 올라감. 다른
+      // 내부 구분벽은 건드리지 않음(그대로 일방통행 유지).
+      for (i = 0; i < walls.length; i++) {
+        w = walls[i];
+        if (!w.ceiling) continue;
+        if (prevY - e.r >= w.y + w.h && e.y - e.r <= w.y + w.h && e.x + e.r > w.x && e.x - e.r < w.x + w.w) {
+          e.y = w.y + w.h + e.r; e.vy = 0; break;
+        }
+      }
+    }
+    // 안전판: 맨 위 줄도 "아래에서는 뚫림" 규칙이라 점프로 맵 꼭대기 위로
+    // 완전히 빠져나갈 수 있는데, 그 바깥에는 벽이 하나도 없어서 가로 막힘도
+    // 같이 사라지고(그 프레임엔 어떤 벽과도 y가 안 겹침), 떨어질 때도 x가
+    // 맵 밖이라 다시 못 걸려 영원히 떨어지는 버그를 Playwright로 재현해서
+    // 발견함(점프+오른쪽 이동 반복 중 y가 9000 넘게 치솟음) — 맵 전체의
+    // 가로/세로 범위 밖으로는 절대 못 나가게 마지막에 한 번 더 막는다.
+    if (e.x < mapOffsetX + e.r) { e.x = mapOffsetX + e.r; e.vx = 0; }
+    var mapRight = mapOffsetX + mapCols * mapCellW;
+    if (e.x > mapRight - e.r) { e.x = mapRight - e.r; e.vx = 0; }
+    if (e.y < mapTop + e.r) { e.y = mapTop + e.r; if (e.vy < 0) e.vy = 0; }
+    var mapBottomY = mapTop + mapRows * mapCellH;
+    if (e.y > mapBottomY - e.r) { e.y = mapBottomY - e.r; e.vy = 0; e.grounded = true; }
+  }
+
   // ---- 게임 상태 ----
   var player, platforms, enemies, bubbles, fruits, candies, levelIdx, score, lives, state = 'idle';
   var shootCdT = 0, mouthT = 0, iframeT = 0;
@@ -554,6 +646,24 @@
   // 보다 작게 — 좁은 발판에도 자연스럽게 서도록.
   var CUSTOM_PLAYER_R = 8, CUSTOM_ENEMY_R = 7;
 
+  // 캔버스 실제 해상도(W/H)와 점프/거품 터치 영역을 지금 모드에 맞게 전환.
+  // 커스텀 세션을 시작/종료할 때만 호출(레벨이 바뀔 때마다는 호출 안 함 —
+  // 세션 내내 같은 정사각형 캔버스를 그대로 씀, 레벨마다 cols/rows가 달라도
+  // buildCustomLevel()의 칸 크기 계산이 그 안에서 알아서 맞춘다).
+  function setCanvasMode(custom) {
+    W = custom ? CUSTOM_W : HAND_W;
+    H = custom ? CUSTOM_H : HAND_H;
+    cv.width = W; cv.height = H;
+    if (custom) {
+      JUMP_ZONE = { x: W - 40, y: H - 94, r: 36 };
+      SHOOT_ZONE = { x: W - 40, y: H - 14, r: 36 };
+    } else {
+      JUMP_ZONE = { x: HAND_W - 40, y: GROUND_Y - 94, r: 36 };
+      SHOOT_ZONE = { x: HAND_W - 40, y: GROUND_Y - 14, r: 36 };
+    }
+    layout();
+  }
+
   function resetPlayer() {
     // onHit()이 공통으로 이 함수를 불러 목숨을 잃은 뒤 다시 세운다 — 커스텀
     // 맵 중이면 손으로 만든 발판 레벨의 GROUND_Y/PLAYER_R 대신 그 맵에서
@@ -574,6 +684,7 @@
   function newGame() {
     var selIdx = parseInt($('lvSel').value, 10); if (isNaN(selIdx)) selIdx = 0;
     customMode = false; customActive = null; customPlayerStart = null; customSessionLevels = [];
+    setCanvasMode(false);
     levelIdx = selIdx; score = 0; lives = 3; state = 'run';
     loadLevel(levelIdx);
     $('msg').textContent = '레벨 ' + (levelIdx + 1) + ' · 적 ' + enemies.length + '마리를 모두 가둬서 터뜨리세요';
@@ -630,6 +741,7 @@
   $('lvSel').onchange = function () {
     if (state === 'run') return;
     customMode = false; customActive = null; customSessionLevels = [];
+    setCanvasMode(false);
     levelIdx = parseInt(this.value, 10) || 0;
     loadLevel(levelIdx);
     draw();
@@ -652,7 +764,14 @@
     bubbles.push({
       x: player.x + player.dir * (player.r + 6), y: player.y - 2, dir: player.dir,
       state: 'shoot', vx: player.dir * BUBBLE_SPEED, vy: 0, dist: 0, enemy: null,
-      floatWaitT: FLOAT_WAIT_MS, r: powerBuffT > 0 ? 19 : 13, popped: false
+      floatWaitT: FLOAT_WAIT_MS, r: powerBuffT > 0 ? 19 : 13, popped: false,
+      // 커스텀 맵에서 벽에 바로 붙어 쏘면(옆 벽이 막으니) 거품이 뜨기도
+      // 전에 플레이어 코 앞에서 바로 떠다니기 시작해 스스로 터뜨려버리는
+      // 사고가 있었음(Playwright로 재현) — 막 쏜 직후 잠깐은 플레이어와
+      // 닿아도 안 터지게 유예를 둔다(원래도 쏜 직후엔 'shoot' 상태라
+      // 안 터지는 것과 같은 취지, 벽에 바로 막혀 'float'로 급전환되는
+      // 경우만 보강).
+      justFiredT: 220
     });
     SFX.play(powerBuffT > 0 ? 'specialshoot' : 'shoot');
   }
@@ -693,6 +812,29 @@
     for (i = bubbles.length - 1; i >= 0; i--) if (bubbles[i].popped) bubbles.splice(i, 1);
   }
 
+  // 커스텀 맵에서만: 거품이 옆벽을 뚫고 드리프트하지 못하게 막는다(사용자
+  // 확인: "거품도 벽을 못 뚫어야, 벽 앞에서 떠오르는 거품을 밟고 높은
+  // 층을 공략할 수 있다" — 거품이 옆으로 빠져나가면 그 전략 자체가 깨짐).
+  // 세로(위로 떠오르는 것)는 지금처럼 전혀 안 막는다(이미 알려진 보류
+  // 항목 — 위 DEVLOG 참고). 기존 14레벨 거품은 손 안 댐(customMode가
+  // false면 바로 false 반환).
+  function blockBubbleWallsX(b, prevBX) {
+    if (!customMode) return false;
+    for (var k = 0; k < platforms.length; k++) {
+      var w = platforms[k];
+      if (w.ceiling) continue; // 천장은 가로 폭 전체짜리라 "옆"이 없음(stepBodyCustom과 동일 취지)
+      if (b.y + b.r <= w.y || b.y - b.r >= w.y + w.h) continue;
+      if (b.x + b.r > w.x && b.x - b.r < w.x + w.w) {
+        // 겹친 양이 아니라 어느 쪽에서 왔는지(중심 기준)로 방향을 정함 —
+        // stepBodyCustom과 같은 이유(사용자가 벽에 바로 붙어 거품을 쏘면
+        // 거품이 벽 안에 "낀" 채로 태어나는데, 건너뜀 검사만 쓰면 그걸
+        // 못 풀어내고 계속 바깥으로 흘러나가는 버그가 있었음).
+        if (prevBX <= w.x + w.w / 2) b.x = w.x - b.r; else b.x = w.x + w.w + b.r;
+        b.vx = 0; return true;
+      }
+    }
+    return false;
+  }
   function stepBubbles(dt) {
     // popChain()이 중간에 bubbles 배열을 splice할 수 있어서(연쇄 팡 터뜨림),
     // 보통의 for 루프 인덱스는 그 사이 배열이 줄어들면 범위를 벗어날 수 있다.
@@ -702,7 +844,9 @@
       var b = bubbles[i];
       if (!b) continue;
       if (b.state === 'shoot') {
+        var shootPrevX = b.x;
         b.x += b.vx * dt; b.dist += Math.abs(b.vx * dt);
+        var hitWall = blockBubbleWallsX(b, shootPrevX);
         var hitEnemy = null;
         for (var j = 0; j < enemies.length; j++) {
           var en = enemies[j];
@@ -711,16 +855,19 @@
         if (hitEnemy) {
           hitEnemy.state = 'captured'; b.enemy = hitEnemy; b.state = 'float'; b.vy = FLOAT_SPEED;
           SFX.play('item');
-        } else if (b.dist >= MAX_SHOOT_DIST || b.x - b.r <= 0 || b.x + b.r >= W) {
+        } else if (hitWall || b.dist >= MAX_SHOOT_DIST || b.x - b.r <= 0 || b.x + b.r >= W) {
           b.x = clamp(b.x, b.r, W - b.r);
           b.state = 'float'; b.vy = FLOAT_SPEED;
         }
         continue;
       }
       // float
+      var floatPrevX = b.x;
       b.vx *= 0.9; b.x += b.vx * dt; b.y += b.vy * dt;
+      blockBubbleWallsX(b, floatPrevX);
       if (b.y <= CEILING_Y) { b.y = CEILING_Y; b.vy = 0; } else { b.vy = FLOAT_SPEED; }
       b.floatWaitT -= dt;
+      if (b.justFiredT > 0) b.justFiredT -= dt;
       // 거품 위에 이미 올라서 있는 중이면(player.standingBubble, 위 step()의
       // carry 로직이 매 프레임 처리) 여기서는 손대지 않고 그냥 둔다(안
       // 그러면 겹친 상태라 매 프레임 터뜨리는 꼴이 됨). 그 외엔 "공중에서
@@ -737,7 +884,7 @@
           player.prevY + player.r <= surfaceY + 1 && player.y + player.r >= surfaceY - 1;
         if (landing) {
           player.y = surfaceY - player.r; player.vy = 0; player.grounded = true; player.standingBubble = b;
-        } else if (circleHit(player.x, player.y, player.r, b.x, b.y, b.r)) {
+        } else if (b.justFiredT <= 0 && circleHit(player.x, player.y, player.r, b.x, b.y, b.r)) {
           popChain(b); continue;
         }
       }
@@ -774,6 +921,20 @@
         en.vx = en.dir * ENEMY_SPEED * mult;
       }
       stepBody(en, dt, platforms);
+      if (iframeT <= 0 && circleHit(player.x, player.y, player.r, en.x, en.y, en.r)) onHit();
+    }
+  }
+  // stepEnemies()의 커스텀 맵 버전 — 발판 끝에서 미리 꺾는 대신(옆이 뚫려
+  //있지 않으니 그 판정은 의미 없음), stepBodyCustom()이 가로 벽에 막히면
+  // vx를 0으로 돌려주는 걸 그대로 신호로 써서 다음 프레임에 방향을 바꾼다.
+  function stepEnemiesCustom(dt) {
+    for (var i = 0; i < enemies.length; i++) {
+      var en = enemies[i];
+      if (en.state !== 'walk') continue;
+      var mult = en.angry ? ANGRY_MULT : 1;
+      en.vx = freezeT > 0 ? 0 : en.dir * ENEMY_SPEED * mult;
+      stepBodyCustom(en, dt, platforms);
+      if (freezeT <= 0 && en.vx === 0) en.dir = -en.dir;
       if (iframeT <= 0 && circleHit(player.x, player.y, player.r, en.x, en.y, en.r)) onHit();
     }
   }
@@ -839,11 +1000,11 @@
       }
     }
     player.prevY = player.y;
-    // 커스텀 맵도 기존 14레벨과 물리가 완전히 같은 일방통행 발판이라
-    // stepBody/stepEnemies를 그대로 공용으로 쓴다(더는 따로 분기 안 함).
-    stepBody(player, dt, platforms);
+    // 세로(일방통행 발판)는 커스텀 맵도 기존 14레벨과 같지만, 가로는
+    // 커스텀 맵만 진짜 벽으로 막혀야 해서(사용자 확인) 여기서 분기한다.
+    if (customMode) stepBodyCustom(player, dt, platforms); else stepBody(player, dt, platforms);
     stepBubbles(dt);
-    stepEnemies(dt);
+    if (customMode) stepEnemiesCustom(dt); else stepEnemies(dt);
     stepFruits(dt);
     stepCandies(dt);
     if (enemies.length === 0) onLevelClear();
