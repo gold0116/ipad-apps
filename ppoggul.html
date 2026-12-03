@@ -369,45 +369,63 @@
     return out;
   }
   // 파싱된 맵(cols x rows, '#'/'.')을 실제 플레이 가능한 레벨로 변환.
-  // 스크롤 없이 지금 캔버스(W x H) 안에 전부 들어오게 칸 크기를
-  // (화면 크기 / 맵 칸 수)로 그때그때 계산해서 맞춘다(사용자 결정: 맵이
-  // 아무리 커도 스크롤 카메라 대신 칸을 작게 그려 한 화면에 전부 보여줌).
+  // 스크롤 없이 지금 캔버스(W x H) 안에 전부 들어오게 칸 크기를 그때그때
+  // 계산해서 맞춘다(사용자 결정: 맵이 아무리 커도 스크롤 카메라 대신 칸을
+  // 작게 그려 한 화면에 전부 보여줌). 사용자 확인: 맵의 세로 1칸은
+  // 가로 1칸의 "반칸" 느낌으로 설계된 것이라 정사각형이 아니라 가로로
+  // 넓적한 칸이다 — 폭/높이 중 더 빡빡한 쪽에 맞춰 칸 크기를 정하고
+  // 항상 가로:세로=2:1 비율을 지킨 다음, 남는 공간만큼 가운데로 모은다.
   function buildCustomLevel(lv) {
     mapCols = lv.cols; mapRows = lv.rows;
-    mapCellW = W / mapCols;
-    mapTop = 28; // HUD(높이 24) 바로 아래부터
-    var mapBottom = H - 6;
-    mapCellH = (mapBottom - mapTop) / mapRows;
-    currentWallGrid = [];
+    var availTop = 28, availBottom = H - 6; // HUD(높이 24) 바로 아래 ~ 바닥 여백
+    var availH = availBottom - availTop, availW = W;
+    mapCellW = Math.min(availW / mapCols, availH / (mapRows * 0.5));
+    mapCellH = mapCellW / 2;
+    var mapPixW = mapCols * mapCellW, mapPixH = mapRows * mapCellH;
+    mapOffsetX = (availW - mapPixW) / 2;
+    mapTop = availTop + (availH - mapPixH) / 2;
+    // 점프 한 번으로 세로 5칸까지 오를 수 있게(사용자 확인: 이 맵들은
+    // "점프하면 5번째 칸까지 올라갈 수 있어서 4번째 칸을 바닥으로 만들었다"
+    // 는 기준으로 설계됨). 공용 GRAVITY는 그대로 두고, 맵마다 칸 크기가
+    // 달라서 점프 속도만 이 맵의 칸 높이에 맞게 다시 계산한다.
+    customJumpVy = -Math.sqrt(2 * GRAVITY * 5 * mapCellH);
     var wallsArr = [], r, c, row, y, c0, i;
+    var wallGrid = []; // 스폰 위치 찾기에만 쓰는 임시 값(충돌 판정에는 안 씀)
     for (r = 0; r < mapRows; r++) {
       row = lv.grid[r];
       var rowBool = [];
       for (c = 0; c < mapCols; c++) rowBool.push(row.charAt(c) === '#');
-      currentWallGrid.push(rowBool);
+      wallGrid.push(rowBool);
       y = mapTop + r * mapCellH;
       c = 0;
       while (c < mapCols) {
         if (row.charAt(c) === '#') {
           c0 = c; while (c < mapCols && row.charAt(c) === '#') c++;
-          wallsArr.push({ x: c0 * mapCellW, y: y, w: (c - c0) * mapCellW, h: mapCellH, wall: true });
+          // 기존 손설계 14레벨(LEVELS)과 완전히 같은 "위에서만 밟히는"
+          // 일방통행 발판 — 아래에서 점프하면 그냥 뚫고 올라가고, 떨어질
+          // 때만 걸려서 선다(사용자 확인: "옆 통로로 돌아갈 필요 없이
+          // 점프로 뚫고 올라가는 구조"). stepBody()를 그대로 재사용한다.
+          wallsArr.push({ x: mapOffsetX + c0 * mapCellW, y: y, w: (c - c0) * mapCellW, h: mapCellH, wall: true });
         } else c++;
       }
     }
-    // 바로 아래 칸이 막혀 있어야(또는 맨 아래 줄) "설 수 있는 바닥"으로 보고
-    // 플레이어/적/사탕 스폰 후보로 모은다(공중에 뜬 채로 스폰되는 것 방지).
+    // 바로 아래 칸이 막혀 있어야 "설 수 있는 바닥"으로 보고 플레이어/적/사탕
+    // 스폰 후보로 모은다(공중에 뜬 채로 스폰되는 것 방지). 맨 아래 줄은 그
+    // 밑에 칸 자체가 없어서(배열 범위 밖) 발판도 없다 — 테두리에 난 통로
+    // 구멍을 "바닥"으로 잘못 보고 그 밑 허공으로 스폰시켜 영원히 떨어지는
+    // 버그가 있었어서, 맨 아래 줄은 루프에서 그냥 제외한다(실제 바닥은
+    // 거의 항상 그 위의 방들 안에 있음).
     var floorCells = [];
-    for (r = 0; r < mapRows; r++) {
+    for (r = 0; r < mapRows - 1; r++) {
       for (c = 0; c < mapCols; c++) {
-        if (currentWallGrid[r][c]) continue;
-        var belowSolid = (r === mapRows - 1) || currentWallGrid[r + 1][c];
-        if (belowSolid) floorCells.push({ c: c, r: r });
+        if (wallGrid[r][c]) continue;
+        if (wallGrid[r + 1][c]) floorCells.push({ c: c, r: r });
       }
     }
     if (floorCells.length === 0) {
-      for (r = 0; r < mapRows; r++) for (c = 0; c < mapCols; c++) if (!currentWallGrid[r][c]) floorCells.push({ c: c, r: r });
+      for (r = 0; r < mapRows; r++) for (c = 0; c < mapCols; c++) if (!wallGrid[r][c]) floorCells.push({ c: c, r: r });
     }
-    function cellX(cc) { return cc * mapCellW + mapCellW / 2; }
+    function cellX(cc) { return mapOffsetX + cc * mapCellW + mapCellW / 2; }
     function cellFloorY(rr) { return mapTop + (rr + 1) * mapCellH; }
     // 사람 시작 위치: 맨 아래쪽 바닥 중에서 가로 중앙에 가장 가까운 칸.
     var best = floorCells[0], bestScore = -Infinity, fc, score;
@@ -451,12 +469,12 @@
   // 다음 레벨로(breakout.html/기존 14레벨처럼 끝까지 가면 처음부터 돌려씀),
   // 죽어서 다시 시작해도 내장 레벨로 조용히 돌아가지 않고 같은 커스텀 세트의
   // 시작 레벨로 되돌아간다. customSessionLevels(붙여넣은 전체 세트)가 있고
-  // wallCollide가 true인 동안은 "지금 모드가 커스텀"이라는 뜻이고, 사용자가
+  // customMode가 true인 동안은 "지금 모드가 커스텀"이라는 뜻이고, 사용자가
   // 레벨 드롭다운에서 내장 레벨을 직접 고르기 전까지는 계속 유지된다.
   function loadCustomLevel(idx) {
     customSessionIdx = ((idx % customSessionLevels.length) + customSessionLevels.length) % customSessionLevels.length;
     var lv = customSessionLevels[customSessionIdx];
-    wallCollide = true; customActive = lv;
+    customMode = true; customActive = lv;
     var built = buildCustomLevel(lv);
     platforms = built.platforms; enemies = built.enemies; candies = built.candies;
     bubbles = []; fruits = [];
@@ -473,31 +491,12 @@
     SFX.play('start'); SFX.musicStartIfNotOff(true);
   }
   // 탭/"다시 시작" 버튼의 공통 진입점 — 지금이 커스텀 세션 중이면(죽은
-  // 직후라 wallCollide는 그대로 true로 남아 있음) 같은 커스텀 세트의
+  // 직후라 customMode는 그대로 true로 남아 있음) 같은 커스텀 세트의
   // 시작 레벨로, 아니면(처음 실행 또는 사용자가 드롭다운에서 내장 레벨을
   // 직접 골라 나간 뒤) 기존 newGame()으로 보낸다.
   function restartCurrentMode() {
-    if (wallCollide && customSessionLevels.length) startCustomSession(customSessionLevels, customStartIdx);
+    if (customMode && customSessionLevels.length) startCustomSession(customSessionLevels, customStartIdx);
     else newGame();
-  }
-  // stepEnemies()의 커스텀 맵 버전 — "발판 끝에서 미리 꺾기" 대신 "앞에
-  // 벽이 있으면 꺾기"만 본다(틈으로 떨어지는 건 미로 설계상 의도된 동작이라
-  // 막지 않음 — 원작도 적이 틈으로 떨어질 수 있음).
-  function stepEnemiesWalled(dt) {
-    for (var i = 0; i < enemies.length; i++) {
-      var en = enemies[i];
-      if (en.state !== 'walk') continue;
-      var mult = en.angry ? ANGRY_MULT : 1;
-      if (freezeT > 0) {
-        en.vx = 0;
-      } else {
-        var aheadX = en.x + en.dir * (en.r + 3);
-        if (isSolidAt(aheadX, en.y)) en.dir = -en.dir;
-        en.vx = en.dir * ENEMY_SPEED * mult;
-      }
-      stepBodyWalled(en, dt, platforms);
-      if (iframeT <= 0 && circleHit(player.x, player.y, player.r, en.x, en.y, en.r)) onHit();
-    }
   }
 
   // ---- 공용 물리: 중력 + 발판(위에서만 밟히는 일방통행) + 좌우 화면 래핑 ----
@@ -528,75 +527,37 @@
     return null;
   }
 
-  // ---- 커스텀 맵 전용 물리: 사방을 막는 진짜 벽(AABB) ----
-  // 위 stepBody()는 "아래에서 뚫고 올라가고 위에서 떨어지면 서는" 발판
-  // 전용이라 옆 벽을 전혀 막지 않는다. 커스텀 맵은 '#'이 어느 방향에서
-  // 들어와도 막는 진짜 벽이라 축(x→y) 순서로 따로 충돌 처리한다. 매 프레임
-  // 이동 거리가 칸 크기보다 작다고 겹침만으로 막으면 빠르게 떨어질 때
-  // 바닥을 뚫고 지나갈 수 있어서(터널링), stepBody의 "떨어지는 중(vy>0)에만
-  // 막는" prevY 기준 통과 검사를 그대로 가져와 가로/세로 둘 다 적용했다.
-  function stepBodyWalled(e, dt, walls) {
-    var prevX = e.x, prevY = e.y, i, w;
-    e.vy += GRAVITY * dt;
-    e.x += e.vx * dt;
-    for (i = 0; i < walls.length; i++) {
-      w = walls[i];
-      if (e.y + e.r <= w.y || e.y - e.r >= w.y + w.h) continue;
-      if (e.x + e.r > w.x && e.x - e.r < w.x + w.w) {
-        if (prevX + e.r <= w.x) { e.x = w.x - e.r; e.vx = 0; }
-        else if (prevX - e.r >= w.x + w.w) { e.x = w.x + w.w + e.r; e.vx = 0; }
-      }
-    }
-    e.y += e.vy * dt;
-    e.grounded = false;
-    for (i = 0; i < walls.length; i++) {
-      w = walls[i];
-      if (e.x + e.r <= w.x || e.x - e.r >= w.x + w.w) continue;
-      if (e.y + e.r > w.y && e.y - e.r < w.y + w.h) {
-        if (e.vy >= 0 && prevY + e.r <= w.y) { e.y = w.y - e.r; e.vy = 0; e.grounded = true; }
-        else if (e.vy < 0 && prevY - e.r >= w.y + w.h) { e.y = w.y + w.h + e.r; e.vy = 0; }
-      }
-    }
-    e.x = clamp(e.x, e.r, W - e.r);
-    e.y = clamp(e.y, mapTop + e.r, H - 4 - e.r);
-  }
-  // 적 주행 방향 앞에 벽이 있는지 칸 단위로 바로 찾기(병합된 사각형 목록을
-  // 매번 스캔하지 않고 O(1)로) — stepBodyWalled의 충돌과는 별개로 "걷다가
-  // 미리 방향을 트는" 판정에만 쓴다.
-  function isSolidAt(px, py) {
-    if (!currentWallGrid) return false;
-    var c = Math.floor(px / mapCellW), r = Math.floor((py - mapTop) / mapCellH);
-    if (r < 0) return false;
-    if (r >= mapRows || c < 0 || c >= mapCols) return true;
-    return currentWallGrid[r][c];
-  }
-
   // ---- 게임 상태 ----
   var player, platforms, enemies, bubbles, fruits, candies, levelIdx, score, lives, state = 'idle';
   var shootCdT = 0, mouthT = 0, iframeT = 0;
   var speedBuffT = 0, rapidBuffT = 0, powerBuffT = 0, freezeT = 0;
 
-  // ---- 커스텀 맵(사용자가 붙여넣는 WxH 타일맵, '#'이 사방을 막는 진짜 벽) ----
-  // 손으로 만든 14개 레벨은 위 LEVELS(한 줄=한 층 발판, stepBody의 "위에서만
-  // 밟히는" 일방통행 방식)을 그대로 쓰고, 그와 전혀 다른 이 충돌 방식
-  // (stepBodyWalled — 사방 벽, 옆 통로를 찾아 돌아가야 함)은 wallCollide
-  // 플래그로만 분기해서 기존 14개 레벨 쪽 로직은 한 줄도 안 바꾼다.
-  var wallCollide = false, customActive = null, customLevels = [], customPlayerStart = null;
+  // ---- 커스텀 맵(사용자가 붙여넣는 WxH 타일맵) ----
+  // 손으로 만든 14개 레벨(LEVELS)과 물리는 완전히 같다 — '#'은 위에서만
+  // 밟히는 일방통행 발판(stepBody를 그대로 재사용, 아래에서 점프하면 뚫고
+  // 올라가고 떨어질 때만 걸림). 다른 점은 딱 둘: (1) 좌표를 손으로 쓰는
+  // 대신 붙여넣은 텍스트 그리드에서 뽑아내고, (2) 칸 크기/점프 속도를 그
+  // 맵의 cols x rows에 맞게 그때그때 다시 계산한다(맵마다 칸 크기가 달라서
+  // 고정 ROW_GAP/JUMP_VY를 못 씀 — customJumpVy). customMode 플래그는 이제
+  // "충돌 방식이 다르다"는 뜻이 아니라, 재시작/레벨전환 시 내장 14레벨
+  // 진행(newGame/loadLevel) 대신 이 커스텀 세션(loadCustomLevel)을 계속
+  // 이어갈지 가리키는 용도일 뿐이다.
+  var customMode = false, customActive = null, customLevels = [], customPlayerStart = null;
   // 붙여넣어 파싱된 전체 세트(customLevels)와는 별개로, "지금 진행 중인 세션"을
   // 추적 — 레벨 클리어 때 다음 레벨로, 다시 시작할 때 처음 고른 레벨로 돌아갈
   // 때 쓴다(모달의 customLevels는 다시 열 때마다 덮어써질 수 있어서 분리).
   var customSessionLevels = [], customSessionIdx = 0, customStartIdx = 0;
-  var mapCols = 0, mapRows = 0, mapCellW = 0, mapCellH = 0, mapTop = 28, currentWallGrid = null;
-  // 32칸짜리 맵의 통로 폭(보통 3~4칸, 1칸=약 9px)에 맞춰 기존 PLAYER_R/ENEMY_R
-  // (11/10)보다 작게 — 그래야 통로에 안 끼임.
+  var mapCols = 0, mapRows = 0, mapCellW = 0, mapCellH = 0, mapTop = 28, mapOffsetX = 0, customJumpVy = 0;
+  // 32칸짜리 맵처럼 칸이 작아지는 경우에 맞춰 기존 PLAYER_R/ENEMY_R(11/10)
+  // 보다 작게 — 좁은 발판에도 자연스럽게 서도록.
   var CUSTOM_PLAYER_R = 8, CUSTOM_ENEMY_R = 7;
 
   function resetPlayer() {
     // onHit()이 공통으로 이 함수를 불러 목숨을 잃은 뒤 다시 세운다 — 커스텀
-    // 맵(사방 벽) 중이면 손으로 만든 발판 레벨의 GROUND_Y/PLAYER_R 대신
-    // 그 맵에서 처음 계산해 둔 시작 칸(customPlayerStart)으로 돌려놔야
-    // 한다(안 그러면 벽 구조와 안 맞는 좌표로 떨어져 바로 또 맞거나 벽에 낌).
-    if (wallCollide && customPlayerStart) {
+    // 맵 중이면 손으로 만든 발판 레벨의 GROUND_Y/PLAYER_R 대신 그 맵에서
+    // 처음 계산해 둔 시작 칸(customPlayerStart)으로 돌려놔야 한다(안 그러면
+    // 그 맵 좌표와 안 맞는 곳에 떨어져 바로 또 맞을 수 있음).
+    if (customMode && customPlayerStart) {
       player = { x: customPlayerStart.x, y: customPlayerStart.y, vx: 0, vy: 0, r: CUSTOM_PLAYER_R, dir: 1, grounded: true, prevY: customPlayerStart.y, standingBubble: null };
     } else {
       player = { x: W / 2, y: GROUND_Y - PLAYER_R, vx: 0, vy: 0, r: PLAYER_R, dir: 1, grounded: true, prevY: GROUND_Y - PLAYER_R, standingBubble: null };
@@ -610,7 +571,7 @@
   }
   function newGame() {
     var selIdx = parseInt($('lvSel').value, 10); if (isNaN(selIdx)) selIdx = 0;
-    wallCollide = false; customActive = null; customPlayerStart = null; customSessionLevels = [];
+    customMode = false; customActive = null; customPlayerStart = null; customSessionLevels = [];
     levelIdx = selIdx; score = 0; lives = 3; state = 'run';
     loadLevel(levelIdx);
     $('msg').textContent = '레벨 ' + (levelIdx + 1) + ' · 적 ' + enemies.length + '마리를 모두 가둬서 터뜨리세요';
@@ -666,7 +627,7 @@
   // 빠져나간다(그 전까지는 죽어도/다시 시작해도 커스텀 맵을 계속 이어감).
   $('lvSel').onchange = function () {
     if (state === 'run') return;
-    wallCollide = false; customActive = null; customSessionLevels = [];
+    customMode = false; customActive = null; customSessionLevels = [];
     levelIdx = parseInt(this.value, 10) || 0;
     loadLevel(levelIdx);
     draw();
@@ -675,7 +636,7 @@
   function doJump() {
     if (state !== 'run') { restartCurrentMode(); return; }
     jumpFlashT = 1;
-    if (player.grounded) { player.vy = JUMP_VY; player.grounded = false; player.standingBubble = null; SFX.play('jump'); }
+    if (player.grounded) { player.vy = customMode ? customJumpVy : JUMP_VY; player.grounded = false; player.standingBubble = null; SFX.play('jump'); }
   }
   function doShoot() {
     if (state !== 'run') { restartCurrentMode(); return; }
@@ -876,9 +837,11 @@
       }
     }
     player.prevY = player.y;
-    if (wallCollide) stepBodyWalled(player, dt, platforms); else stepBody(player, dt, platforms);
+    // 커스텀 맵도 기존 14레벨과 물리가 완전히 같은 일방통행 발판이라
+    // stepBody/stepEnemies를 그대로 공용으로 쓴다(더는 따로 분기 안 함).
+    stepBody(player, dt, platforms);
     stepBubbles(dt);
-    if (wallCollide) stepEnemiesWalled(dt); else stepEnemies(dt);
+    stepEnemies(dt);
     stepFruits(dt);
     stepCandies(dt);
     if (enemies.length === 0) onLevelClear();
@@ -900,8 +863,8 @@
   }
   function drawPlatform(p) {
     if (p.wall) {
-      // 커스텀 맵 벽: 발판(갈색)과 구분되는 돌벽 색으로 그려서 "사방을 막는
-      // 진짜 벽"이라는 느낌을 다르게 줌.
+      // 커스텀 맵 발판: 물리는 손설계 발판(갈색)과 완전히 같지만(일방통행),
+      // 돌벽 색으로 그려서 시각적으로만 구분해 둔다.
       ctx.fillStyle = '#5b6472';
       roundRect(p.x + 1, p.y + 1, p.w - 2, p.h - 2, 2); ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,.12)'; ctx.lineWidth = 1; ctx.stroke();
