@@ -39,6 +39,17 @@
     <button class="btn" id="helpClose">닫기</button>
   </div>
 </div>
+<div class="helpModal" id="customModal">
+  <div class="helpBox">
+    <div class="helpText">맵 텍스트를 붙여넣으세요(<code>show_level.py</code>가 출력하는 형식: 머리글 <code>=== Level N (WxH, walls=K) ===</code> 다음에 행 번호 + 칸 문자열 줄들). 한 번에 여러 레벨을 붙여넣으면 레벨을 골라서 시작할 수 있어요. 여기서는 '#'이 사방을 막는 진짜 벽이라, 옆 통로를 찾아 돌아가야 해요(기존 14개 레벨과는 다른 방식).</div>
+    <textarea id="customMapInput" rows="9" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:11px;margin-top:8px;"></textarea>
+    <div id="customStatus" style="font-size:12px;color:#666;margin-top:6px;min-height:16px;"></div>
+    <select id="customLvPick" style="display:none;width:100%;margin-top:6px;"></select>
+    <button class="btn" id="customParseBtn" style="display:block;width:100%;margin-top:10px;">불러오기</button>
+    <button class="btn" id="customStartBtn" style="display:none;width:100%;margin-top:8px;">이 맵으로 시작</button>
+    <button class="btn gray" id="customCloseBtn" style="display:block;width:100%;margin-top:8px;">닫기</button>
+  </div>
+</div>
 <script src="sound.js?v=52"></script>
 <script src="touchfx.js?v=3"></script>
 <script>
@@ -331,6 +342,143 @@
     return { platforms: platforms, enemies: enemies, candies: candies };
   }
 
+  // ---- 커스텀 맵 텍스트 파싱 ----
+  // show_level.py가 출력/읽는 형식과 완전히 동일한 정규식을 그대로 옮겨왔다
+  // (사용자가 그 스크립트로 미리 본 텍스트를 그대로 붙여넣을 수 있어야 함):
+  // 머리글 "=== Level N (WxH, walls=K) ===" 다음에 " 행번호  칸문자열" 줄들.
+  // 한 번에 여러 레벨을 붙여넣으면 전부 인식해서 배열로 돌려준다.
+  function parseCustomMaps(text) {
+    var HEADER = /^===\s*Level\s+(\d+)\s*\((\d+)x(\d+),\s*walls=(\d+)\)\s*===$/;
+    var ROW = /^\s*(\d+)\s+([#.]{2,})$/;
+    var lines = (text || '').split(/\r\n|\r|\n/);
+    var levels = [], cur = null, i, line, m;
+    for (i = 0; i < lines.length; i++) {
+      line = lines[i];
+      if (line.charAt(0) === '#') continue;
+      m = HEADER.exec(line.replace(/^\s+|\s+$/g, ''));
+      if (m) {
+        cur = { level: parseInt(m[1], 10), cols: parseInt(m[2], 10), rows: parseInt(m[3], 10), walls: parseInt(m[4], 10), grid: [] };
+        levels.push(cur);
+        continue;
+      }
+      m = ROW.exec(line);
+      if (m && cur && m[2].length === cur.cols) cur.grid.push(m[2]);
+    }
+    var out = [];
+    for (i = 0; i < levels.length; i++) if (levels[i].grid.length === levels[i].rows) out.push(levels[i]);
+    return out;
+  }
+  // 파싱된 맵(cols x rows, '#'/'.')을 실제 플레이 가능한 레벨로 변환.
+  // 스크롤 없이 지금 캔버스(W x H) 안에 전부 들어오게 칸 크기를
+  // (화면 크기 / 맵 칸 수)로 그때그때 계산해서 맞춘다(사용자 결정: 맵이
+  // 아무리 커도 스크롤 카메라 대신 칸을 작게 그려 한 화면에 전부 보여줌).
+  function buildCustomLevel(lv) {
+    mapCols = lv.cols; mapRows = lv.rows;
+    mapCellW = W / mapCols;
+    mapTop = 28; // HUD(높이 24) 바로 아래부터
+    var mapBottom = H - 6;
+    mapCellH = (mapBottom - mapTop) / mapRows;
+    currentWallGrid = [];
+    var wallsArr = [], r, c, row, y, c0, i;
+    for (r = 0; r < mapRows; r++) {
+      row = lv.grid[r];
+      var rowBool = [];
+      for (c = 0; c < mapCols; c++) rowBool.push(row.charAt(c) === '#');
+      currentWallGrid.push(rowBool);
+      y = mapTop + r * mapCellH;
+      c = 0;
+      while (c < mapCols) {
+        if (row.charAt(c) === '#') {
+          c0 = c; while (c < mapCols && row.charAt(c) === '#') c++;
+          wallsArr.push({ x: c0 * mapCellW, y: y, w: (c - c0) * mapCellW, h: mapCellH, wall: true });
+        } else c++;
+      }
+    }
+    // 바로 아래 칸이 막혀 있어야(또는 맨 아래 줄) "설 수 있는 바닥"으로 보고
+    // 플레이어/적/사탕 스폰 후보로 모은다(공중에 뜬 채로 스폰되는 것 방지).
+    var floorCells = [];
+    for (r = 0; r < mapRows; r++) {
+      for (c = 0; c < mapCols; c++) {
+        if (currentWallGrid[r][c]) continue;
+        var belowSolid = (r === mapRows - 1) || currentWallGrid[r + 1][c];
+        if (belowSolid) floorCells.push({ c: c, r: r });
+      }
+    }
+    if (floorCells.length === 0) {
+      for (r = 0; r < mapRows; r++) for (c = 0; c < mapCols; c++) if (!currentWallGrid[r][c]) floorCells.push({ c: c, r: r });
+    }
+    function cellX(cc) { return cc * mapCellW + mapCellW / 2; }
+    function cellFloorY(rr) { return mapTop + (rr + 1) * mapCellH; }
+    // 사람 시작 위치: 맨 아래쪽 바닥 중에서 가로 중앙에 가장 가까운 칸.
+    var best = floorCells[0], bestScore = -Infinity, fc, score;
+    for (i = 0; i < floorCells.length; i++) {
+      fc = floorCells[i];
+      score = fc.r * 1000 - Math.abs(fc.c - mapCols / 2);
+      if (score > bestScore) { bestScore = score; best = fc; }
+    }
+    // 적/사탕은 플레이어 시작 칸과 너무 가까우면(시작하자마자 맞닿아 바로
+    // 목숨을 잃는 사고 방지) 제외한 후보 목록에서 뽑는다 — 맵이 아주 작아
+    // 후보가 하나도 안 남으면 그냥 전체 후보로 되돌린다.
+    var spawnCells = [];
+    for (i = 0; i < floorCells.length; i++) {
+      fc = floorCells[i];
+      if (Math.abs(fc.c - best.c) + Math.abs(fc.r - best.r) >= 4) spawnCells.push(fc);
+    }
+    if (spawnCells.length === 0) spawnCells = floorCells;
+    // 적/사탕 수는 손으로 만든 레벨과 같은 공식(레벨 번호 기준)을 재사용 —
+    // 맵 머리글의 Level 번호를 그 레벨 인덱스처럼 쓴다.
+    var rnd = seededRandom(2000 + lv.level * 131 + 7);
+    var enemyCount = Math.min(2 + Math.floor(lv.level / 1.5), 8);
+    var enemies = [];
+    for (i = 0; i < enemyCount; i++) {
+      fc = spawnCells[Math.floor(rnd() * spawnCells.length)];
+      enemies.push({ x: cellX(fc.c), y: cellFloorY(fc.r) - CUSTOM_ENEMY_R, vx: 0, vy: 0, dir: rnd() < 0.5 ? -1 : 1, r: CUSTOM_ENEMY_R, state: 'walk', angry: false, grounded: true });
+    }
+    var candyCount = 1 + (lv.level % 3 === 0 ? 1 : 0);
+    var candies = [];
+    for (i = 0; i < candyCount; i++) {
+      fc = spawnCells[Math.floor(rnd() * spawnCells.length)];
+      var type = CANDY_TYPES[Math.floor(rnd() * CANDY_TYPES.length)];
+      candies.push({ x: cellX(fc.c), y: cellFloorY(fc.r) - 10, r: 9, type: type, bob: rnd() * 6.2832 });
+    }
+    return {
+      platforms: wallsArr, enemies: enemies, candies: candies,
+      playerStart: { x: cellX(best.c), y: cellFloorY(best.r) - CUSTOM_PLAYER_R }
+    };
+  }
+  function startCustomLevel(lv) {
+    wallCollide = true; customActive = lv;
+    var built = buildCustomLevel(lv);
+    platforms = built.platforms; enemies = built.enemies; candies = built.candies;
+    bubbles = []; fruits = [];
+    customPlayerStart = built.playerStart;
+    player = { x: built.playerStart.x, y: built.playerStart.y, vx: 0, vy: 0, r: CUSTOM_PLAYER_R, dir: 1, grounded: true, prevY: built.playerStart.y, standingBubble: null };
+    speedBuffT = 0; rapidBuffT = 0; powerBuffT = 0; freezeT = 0;
+    score = 0; lives = 3; state = 'run';
+    $('msg').textContent = '커스텀 맵 Level ' + lv.level + ' · 적 ' + enemies.length + '마리를 모두 가둬서 터뜨리세요';
+    $('go').textContent = '다시 시작';
+    SFX.play('start'); SFX.musicStartIfNotOff(true);
+  }
+  // stepEnemies()의 커스텀 맵 버전 — "발판 끝에서 미리 꺾기" 대신 "앞에
+  // 벽이 있으면 꺾기"만 본다(틈으로 떨어지는 건 미로 설계상 의도된 동작이라
+  // 막지 않음 — 원작도 적이 틈으로 떨어질 수 있음).
+  function stepEnemiesWalled(dt) {
+    for (var i = 0; i < enemies.length; i++) {
+      var en = enemies[i];
+      if (en.state !== 'walk') continue;
+      var mult = en.angry ? ANGRY_MULT : 1;
+      if (freezeT > 0) {
+        en.vx = 0;
+      } else {
+        var aheadX = en.x + en.dir * (en.r + 3);
+        if (isSolidAt(aheadX, en.y)) en.dir = -en.dir;
+        en.vx = en.dir * ENEMY_SPEED * mult;
+      }
+      stepBodyWalled(en, dt, platforms);
+      if (iframeT <= 0 && circleHit(player.x, player.y, player.r, en.x, en.y, en.r)) onHit();
+    }
+  }
+
   // ---- 공용 물리: 중력 + 발판(위에서만 밟히는 일방통행) + 좌우 화면 래핑 ----
   // (bouncejump.html에서 실기 확인된 "떨어지는 중(vy>0)에만 발판 충돌 검사"
   // 패턴을 그대로 재사용 — 아래에서 뛰어오를 때는 발판을 그냥 통과한다.)
@@ -359,13 +507,75 @@
     return null;
   }
 
+  // ---- 커스텀 맵 전용 물리: 사방을 막는 진짜 벽(AABB) ----
+  // 위 stepBody()는 "아래에서 뚫고 올라가고 위에서 떨어지면 서는" 발판
+  // 전용이라 옆 벽을 전혀 막지 않는다. 커스텀 맵은 '#'이 어느 방향에서
+  // 들어와도 막는 진짜 벽이라 축(x→y) 순서로 따로 충돌 처리한다. 매 프레임
+  // 이동 거리가 칸 크기보다 작다고 겹침만으로 막으면 빠르게 떨어질 때
+  // 바닥을 뚫고 지나갈 수 있어서(터널링), stepBody의 "떨어지는 중(vy>0)에만
+  // 막는" prevY 기준 통과 검사를 그대로 가져와 가로/세로 둘 다 적용했다.
+  function stepBodyWalled(e, dt, walls) {
+    var prevX = e.x, prevY = e.y, i, w;
+    e.vy += GRAVITY * dt;
+    e.x += e.vx * dt;
+    for (i = 0; i < walls.length; i++) {
+      w = walls[i];
+      if (e.y + e.r <= w.y || e.y - e.r >= w.y + w.h) continue;
+      if (e.x + e.r > w.x && e.x - e.r < w.x + w.w) {
+        if (prevX + e.r <= w.x) { e.x = w.x - e.r; e.vx = 0; }
+        else if (prevX - e.r >= w.x + w.w) { e.x = w.x + w.w + e.r; e.vx = 0; }
+      }
+    }
+    e.y += e.vy * dt;
+    e.grounded = false;
+    for (i = 0; i < walls.length; i++) {
+      w = walls[i];
+      if (e.x + e.r <= w.x || e.x - e.r >= w.x + w.w) continue;
+      if (e.y + e.r > w.y && e.y - e.r < w.y + w.h) {
+        if (e.vy >= 0 && prevY + e.r <= w.y) { e.y = w.y - e.r; e.vy = 0; e.grounded = true; }
+        else if (e.vy < 0 && prevY - e.r >= w.y + w.h) { e.y = w.y + w.h + e.r; e.vy = 0; }
+      }
+    }
+    e.x = clamp(e.x, e.r, W - e.r);
+    e.y = clamp(e.y, mapTop + e.r, H - 4 - e.r);
+  }
+  // 적 주행 방향 앞에 벽이 있는지 칸 단위로 바로 찾기(병합된 사각형 목록을
+  // 매번 스캔하지 않고 O(1)로) — stepBodyWalled의 충돌과는 별개로 "걷다가
+  // 미리 방향을 트는" 판정에만 쓴다.
+  function isSolidAt(px, py) {
+    if (!currentWallGrid) return false;
+    var c = Math.floor(px / mapCellW), r = Math.floor((py - mapTop) / mapCellH);
+    if (r < 0) return false;
+    if (r >= mapRows || c < 0 || c >= mapCols) return true;
+    return currentWallGrid[r][c];
+  }
+
   // ---- 게임 상태 ----
   var player, platforms, enemies, bubbles, fruits, candies, levelIdx, score, lives, state = 'idle';
   var shootCdT = 0, mouthT = 0, iframeT = 0;
   var speedBuffT = 0, rapidBuffT = 0, powerBuffT = 0, freezeT = 0;
 
+  // ---- 커스텀 맵(사용자가 붙여넣는 WxH 타일맵, '#'이 사방을 막는 진짜 벽) ----
+  // 손으로 만든 14개 레벨은 위 LEVELS(한 줄=한 층 발판, stepBody의 "위에서만
+  // 밟히는" 일방통행 방식)을 그대로 쓰고, 그와 전혀 다른 이 충돌 방식
+  // (stepBodyWalled — 사방 벽, 옆 통로를 찾아 돌아가야 함)은 wallCollide
+  // 플래그로만 분기해서 기존 14개 레벨 쪽 로직은 한 줄도 안 바꾼다.
+  var wallCollide = false, customActive = null, customLevels = [], customPlayerStart = null;
+  var mapCols = 0, mapRows = 0, mapCellW = 0, mapCellH = 0, mapTop = 28, currentWallGrid = null;
+  // 32칸짜리 맵의 통로 폭(보통 3~4칸, 1칸=약 9px)에 맞춰 기존 PLAYER_R/ENEMY_R
+  // (11/10)보다 작게 — 그래야 통로에 안 끼임.
+  var CUSTOM_PLAYER_R = 8, CUSTOM_ENEMY_R = 7;
+
   function resetPlayer() {
-    player = { x: W / 2, y: GROUND_Y - PLAYER_R, vx: 0, vy: 0, r: PLAYER_R, dir: 1, grounded: true, prevY: GROUND_Y - PLAYER_R, standingBubble: null };
+    // onHit()이 공통으로 이 함수를 불러 목숨을 잃은 뒤 다시 세운다 — 커스텀
+    // 맵(사방 벽) 중이면 손으로 만든 발판 레벨의 GROUND_Y/PLAYER_R 대신
+    // 그 맵에서 처음 계산해 둔 시작 칸(customPlayerStart)으로 돌려놔야
+    // 한다(안 그러면 벽 구조와 안 맞는 좌표로 떨어져 바로 또 맞거나 벽에 낌).
+    if (wallCollide && customPlayerStart) {
+      player = { x: customPlayerStart.x, y: customPlayerStart.y, vx: 0, vy: 0, r: CUSTOM_PLAYER_R, dir: 1, grounded: true, prevY: customPlayerStart.y, standingBubble: null };
+    } else {
+      player = { x: W / 2, y: GROUND_Y - PLAYER_R, vx: 0, vy: 0, r: PLAYER_R, dir: 1, grounded: true, prevY: GROUND_Y - PLAYER_R, standingBubble: null };
+    }
   }
   function loadLevel(idx) {
     var lv = buildLevel(idx);
@@ -375,6 +585,7 @@
   }
   function newGame() {
     var selIdx = parseInt($('lvSel').value, 10); if (isNaN(selIdx)) selIdx = 0;
+    wallCollide = false; customActive = null; customPlayerStart = null;
     levelIdx = selIdx; score = 0; lives = 3; state = 'run';
     loadLevel(levelIdx);
     $('msg').textContent = '레벨 ' + (levelIdx + 1) + ' · 적 ' + enemies.length + '마리를 모두 가둬서 터뜨리세요';
@@ -410,6 +621,13 @@
     score += LEVEL_BONUS;
     SFX.play('line'); SFX.play('win');
     celebrate();
+    if (customActive) {
+      saveBest();
+      SFX.musicStop(true);
+      state = 'customcleared';
+      $('msg').innerHTML = '커스텀 맵 클리어! 점수 ' + score + ' (최고 ' + best + ') — 다시 플레이하려면 "맵" 버튼에서 다시 시작하세요';
+      return;
+    }
     levelIdx++;
     loadLevel(levelIdx);
     $('msg').textContent = '레벨 ' + (levelIdx + 1) + '! 적 ' + enemies.length + '마리를 모두 가둬서 터뜨리세요';
@@ -421,6 +639,7 @@
   // (레벨별로 하나씩 확인하기 편하도록).
   $('lvSel').onchange = function () {
     if (state === 'run') return;
+    wallCollide = false; customActive = null;
     levelIdx = parseInt(this.value, 10) || 0;
     loadLevel(levelIdx);
     draw();
@@ -630,9 +849,9 @@
       }
     }
     player.prevY = player.y;
-    stepBody(player, dt, platforms);
+    if (wallCollide) stepBodyWalled(player, dt, platforms); else stepBody(player, dt, platforms);
     stepBubbles(dt);
-    stepEnemies(dt);
+    if (wallCollide) stepEnemiesWalled(dt); else stepEnemies(dt);
     stepFruits(dt);
     stepCandies(dt);
     if (enemies.length === 0) onLevelClear();
@@ -653,6 +872,14 @@
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   }
   function drawPlatform(p) {
+    if (p.wall) {
+      // 커스텀 맵 벽: 발판(갈색)과 구분되는 돌벽 색으로 그려서 "사방을 막는
+      // 진짜 벽"이라는 느낌을 다르게 줌.
+      ctx.fillStyle = '#5b6472';
+      roundRect(p.x + 1, p.y + 1, p.w - 2, p.h - 2, 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,.12)'; ctx.lineWidth = 1; ctx.stroke();
+      return;
+    }
     ctx.fillStyle = p.ground ? '#3f7d4a' : '#8a6b4a';
     roundRect(p.x + 1, p.y, p.w - 2, p.h, 3); ctx.fill();
     ctx.fillStyle = p.ground ? '#5aa866' : '#a9875e';
@@ -746,7 +973,8 @@
     ctx.font = 'bold 13px Helvetica,Arial,sans-serif'; ctx.textBaseline = 'middle';
     ctx.fillStyle = '#fff';
     ctx.textAlign = 'left'; ctx.fillText('점수 ' + score, 6, 12);
-    ctx.textAlign = 'center'; ctx.fillText('레벨 ' + ((levelIdx || 0) + 1) + ' · ♥' + lives, W / 2, 12);
+    var levelLabel = customActive ? ('커스텀 L' + customActive.level) : ('레벨 ' + ((levelIdx || 0) + 1));
+    ctx.textAlign = 'center'; ctx.fillText(levelLabel + ' · ♥' + lives, W / 2, 12);
     ctx.textAlign = 'right'; ctx.fillText('최고 ' + Math.max(best, score), W - 6, 12);
     drawBuffHud();
   }
@@ -860,6 +1088,10 @@
   // 캔버스 크기가 나온다.
   function initHelp() {
     var top = document.querySelector('.top');
+    function bind(el, fn) {
+      el.addEventListener('touchstart', function (e) { e.preventDefault(); fn(); }, false);
+      el.addEventListener('click', fn, false);
+    }
     if (top) {
       var btn = document.createElement('span');
       btn.id = 'helpBtn';
@@ -867,16 +1099,55 @@
       btn.style.cssText = 'float:right;font-size:15px;font-weight:bold;padding:2px 11px;border:1px solid rgba(255,255,255,.7);border-radius:12px;margin:7px 6px 0 0;cursor:pointer';
       top.appendChild(btn);
       var modal = $('helpModal');
-      function open() { modal.className = 'helpModal show'; }
-      function close() { modal.className = 'helpModal'; }
-      function bind(el, fn) {
-        el.addEventListener('touchstart', function (e) { e.preventDefault(); fn(); }, false);
-        el.addEventListener('click', fn, false);
-      }
-      bind(btn, open);
-      bind($('helpClose'), close);
-      modal.addEventListener('click', function (e) { if (e.target === modal) close(); }, false);
-      modal.addEventListener('touchstart', function (e) { if (e.target === modal) { e.preventDefault(); close(); } }, false);
+      function openHelp() { modal.className = 'helpModal show'; }
+      function closeHelp() { modal.className = 'helpModal'; }
+      bind(btn, openHelp);
+      bind($('helpClose'), closeHelp);
+      modal.addEventListener('click', function (e) { if (e.target === modal) closeHelp(); }, false);
+      modal.addEventListener('touchstart', function (e) { if (e.target === modal) { e.preventDefault(); closeHelp(); } }, false);
+
+      // 커스텀 맵 버튼 — (?) 버튼과 같은 자리/패턴으로 하나 더 추가.
+      var mapBtn = document.createElement('span');
+      mapBtn.id = 'customMapBtn';
+      mapBtn.textContent = '맵';
+      mapBtn.style.cssText = 'float:right;font-size:13px;font-weight:bold;padding:2px 10px;border:1px solid rgba(255,255,255,.7);border-radius:12px;margin:7px 6px 0 0;cursor:pointer';
+      top.appendChild(mapBtn);
+      var cModal = $('customModal');
+      function openCustom() { cModal.className = 'helpModal show'; }
+      function closeCustom() { cModal.className = 'helpModal'; }
+      bind(mapBtn, openCustom);
+      bind($('customCloseBtn'), closeCustom);
+      cModal.addEventListener('click', function (e) { if (e.target === cModal) closeCustom(); }, false);
+      cModal.addEventListener('touchstart', function (e) { if (e.target === cModal) { e.preventDefault(); closeCustom(); } }, false);
+
+      bind($('customParseBtn'), function () {
+        var text = $('customMapInput').value;
+        customLevels = parseCustomMaps(text);
+        var sel = $('customLvPick'), startBtn = $('customStartBtn'), status = $('customStatus');
+        sel.innerHTML = '';
+        if (customLevels.length === 0) {
+          sel.style.display = 'none'; startBtn.style.display = 'none';
+          status.style.color = '#e5484d';
+          status.textContent = '인식된 레벨이 없어요 — 머리글(=== Level N (WxH, walls=K) ===)과 칸 줄 형식을 확인해 주세요.';
+          return;
+        }
+        var i, o;
+        for (i = 0; i < customLevels.length; i++) {
+          o = document.createElement('option'); o.value = i;
+          o.textContent = 'Level ' + customLevels[i].level + ' (' + customLevels[i].cols + 'x' + customLevels[i].rows + ', walls=' + customLevels[i].walls + ')';
+          sel.appendChild(o);
+        }
+        sel.style.display = customLevels.length > 1 ? 'block' : 'none';
+        startBtn.style.display = 'block';
+        status.style.color = '#2a7a3a';
+        status.textContent = customLevels.length + '개 레벨 인식됨.';
+      });
+      bind($('customStartBtn'), function () {
+        if (customLevels.length === 0) return;
+        var idx = parseInt($('customLvPick').value, 10); if (isNaN(idx)) idx = 0;
+        startCustomLevel(customLevels[idx]);
+        closeCustom();
+      });
     }
     layout();
   }
