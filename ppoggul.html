@@ -35,13 +35,13 @@
 </div>
 <div class="helpModal" id="helpModal">
   <div class="helpBox">
-    <div class="helpText">◀▶(또는 화면 아무 데나 짚고 좌/우로 살짝 끌기)로 이동, 점프로 발판을 오르고, 거품으로 적을 가둔 뒤 뛰어들어 터뜨리세요! (화면 오른쪽 아래 큰 원을 눌러도 점프·거품 가능)<br>천장까지 떠오르기 전에 터뜨려야 해요 — 너무 늦으면 적이 더 빠르게 풀려나요.<br>점프해서 거품 위로 떨어지면 터지지 않고 발판처럼 밟고 올라설 수 있어요(서 있다가 그냥 닿으면 터짐) — 가까이 모인 거품은 하나만 터뜨려도 연쇄로 같이 터져요.<br>가끔 보이는 사탕을 먹으면 잠깐 스피드·연사·파워 거품·시간정지 같은 능력이 생겨요!</div>
+    <div class="helpText">◀▶(또는 화면 아무 데나 짚고 좌/우로 살짝 끌기)로 이동, 점프로 발판을 오르고, 거품으로 적을 가둔 뒤 뛰어들어 터뜨리세요! (화면 오른쪽 아래 큰 원을 눌러도 점프·거품 가능)<br>거품은 가까이에서만 닿고(사정거리가 짧음) 연달아 빠르게 쏘지 못해요 — 적에게 다가가서 싸워야 해요. 뜬 거품은 가둔 적이 없어도 시간이 지나면 저절로 터져요.<br>천장까지 떠오르기 전에 터뜨려야 해요 — 너무 늦으면 적이 더 빠르게 풀려나요.<br>점프해서 거품 위로 떨어지면 터지지 않고 발판처럼 밟고 올라설 수 있어요(서 있다가 그냥 닿으면 터짐) — 가까이 모인 거품은 하나만 터뜨려도 연쇄로 같이 터져요.<br>가끔 보이는 사탕을 먹으면 잠깐 스피드·연사(쏘는 간격↓)·파워(거품 크기+사정거리↑)·시간정지 같은 능력이 생겨요!</div>
     <button class="btn" id="helpClose">닫기</button>
   </div>
 </div>
 <div class="helpModal" id="customModal">
   <div class="helpBox">
-    <div class="helpText">맵 텍스트를 붙여넣으세요(<code>show_level.py</code>가 출력하는 형식: 머리글 <code>=== Level N (WxH, walls=K) ===</code> 다음에 행 번호 + 칸 문자열 줄들). 한 번에 여러 레벨을 붙여넣으면 레벨을 골라서 시작할 수 있어요. 여기서는 '#'이 사방을 막는 진짜 벽이라, 옆 통로를 찾아 돌아가야 해요(기존 14개 레벨과는 다른 방식).</div>
+    <div class="helpText">맵 텍스트를 붙여넣으세요(<code>show_level.py</code>가 출력하는 형식: 머리글 <code>=== Level N (WxH, walls=K) ===</code> 다음에 행 번호 + 칸 문자열 줄들). 한 번에 여러 레벨을 붙여넣으면 레벨을 골라서 시작할 수 있어요. '#'은 기존 14개 레벨과 같은 발판(아래서 점프하면 뚫고 올라가고 떨어질 때만 걸림)이지만, 세로로 여러 줄 이어진 기둥·테두리는 옆으로도 막혀요 — 옆이 막혔으면 돌아가야 해요.</div>
     <textarea id="customMapInput" rows="9" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:11px;margin-top:8px;"></textarea>
     <div id="customStatus" style="font-size:12px;color:#666;margin-top:6px;min-height:16px;"></div>
     <select id="customLvPick" style="display:none;width:100%;margin-top:6px;"></select>
@@ -123,8 +123,16 @@
   var GROUND_Y = TOP_Y + ROWS * ROW_GAP;
   var GRAVITY = 0.0016, JUMP_VY = -0.56, MAX_VX = 0.13;
   var PLAYER_R = 11, ENEMY_R = 10;
-  var BUBBLE_SPEED = 0.17, MAX_SHOOT_DIST = 120, FLOAT_SPEED = -0.055, CEILING_Y = 24;
-  var FLOAT_WAIT_MS = 4500, SHOOT_COOLDOWN_MS = 300, MAX_BUBBLES = 4;
+  // 사용자 요청으로 거품 발사 규칙을 바꿈: 이전엔 빠르게 쏠 수 있지만 떠
+  // 있는 개수가 MAX_BUBBLES를 넘으면 더 못 쏘는 "개수 제한형"이었는데,
+  // 개수 제한을 없애고 대신 발사 간격(쿨다운)을 크게 늘려 "빠르게 쏘지
+  // 못하고, 뜬 거품은 일정 시간 뒤 알아서 터지는" 방식으로 바꿨다(원작
+  // 버블보블처럼). 사정거리도 짧게(근접전 유도) — 둘 다 사탕으로 강화됨.
+  var BUBBLE_SPEED = 0.17, MAX_SHOOT_DIST = 60, FLOAT_SPEED = -0.055, CEILING_Y = 24;
+  var FLOAT_WAIT_MS = 4500, SHOOT_COOLDOWN_MS = 800;
+  // 연사 거품(사탕): 쿨다운을 1/3.5로(약 3.5배 빨라짐). 파워 거품(사탕):
+  // 거품 크기 + 사정거리를 2.2배로(건너편까지 닿을 만큼).
+  var RAPID_COOLDOWN_MULT = 1 / 3.5, POWER_RANGE_MULT = 2.2;
   var ENEMY_SPEED = 0.045, ANGRY_MULT = 1.7, IFRAME_MS = 900, CHAIN_R = 50;
   var FRUIT_LIFE_MS = 6000;
   var ENEMY_SCORE = 100, EMPTY_POP_SCORE = 10, FRUIT_SCORE = 200, LEVEL_BONUS = 300;
@@ -137,8 +145,8 @@
   var CANDY_MS = 8000, FREEZE_MS = 5000;
   var CANDY = {
     speed:  { color: '#ffd166', label: '스피드 부츠' },   // 이동 속도 증가
-    rapid:  { color: '#5ec9f0', label: '연사 거품' },     // 발사 쿨다운↓ + 동시 거품 수↑
-    power:  { color: '#e5484d', label: '파워 거품' },     // 거품이 커져서 포획/사정거리 유리
+    rapid:  { color: '#5ec9f0', label: '연사 거품' },     // 발사 쿨다운 1/3.5로(빠른 연사)
+    power:  { color: '#e5484d', label: '파워 거품' },     // 거품이 커지고 사정거리도 2.2배로
     freeze: { color: '#7ee787', label: '시간 정지' }      // 모든 적이 잠깐 멈춤
   };
   var CANDY_TYPES = ['speed', 'rapid', 'power', 'freeze'];
@@ -793,15 +801,13 @@
     if (state !== 'run') { restartCurrentMode(); return; }
     shootFlashT = 1;
     if (shootCdT > 0) return;
-    var active = 0, i, maxB = MAX_BUBBLES + (rapidBuffT > 0 ? 2 : 0);
-    for (i = 0; i < bubbles.length; i++) if (!bubbles[i].popped) active++;
-    if (active >= maxB) return;
-    shootCdT = rapidBuffT > 0 ? SHOOT_COOLDOWN_MS * 0.35 : SHOOT_COOLDOWN_MS;
+    shootCdT = rapidBuffT > 0 ? SHOOT_COOLDOWN_MS * RAPID_COOLDOWN_MULT : SHOOT_COOLDOWN_MS;
     mouthT = 160;
     bubbles.push({
       x: player.x + player.dir * (player.r + 6), y: player.y - 2, dir: player.dir,
       state: 'shoot', vx: player.dir * BUBBLE_SPEED, vy: 0, dist: 0, enemy: null,
-      floatWaitT: FLOAT_WAIT_MS, r: powerBuffT > 0 ? 19 : 13, popped: false,
+      floatWaitT: FLOAT_WAIT_MS, r: powerBuffT > 0 ? 19 : 13,
+      maxDist: powerBuffT > 0 ? MAX_SHOOT_DIST * POWER_RANGE_MULT : MAX_SHOOT_DIST, popped: false,
       // 커스텀 맵에서 벽에 바로 붙어 쏘면(옆 벽이 막으니) 거품이 뜨기도
       // 전에 플레이어 코 앞에서 바로 떠다니기 시작해 스스로 터뜨려버리는
       // 사고가 있었음(Playwright로 재현) — 막 쏜 직후 잠깐은 플레이어와
@@ -892,7 +898,7 @@
         if (hitEnemy) {
           hitEnemy.state = 'captured'; b.enemy = hitEnemy; b.state = 'float'; b.vy = FLOAT_SPEED;
           SFX.play('item');
-        } else if (hitWall || b.dist >= MAX_SHOOT_DIST || b.x - b.r <= 0 || b.x + b.r >= W) {
+        } else if (hitWall || b.dist >= b.maxDist || b.x - b.r <= 0 || b.x + b.r >= W) {
           b.x = clamp(b.x, b.r, W - b.r);
           b.state = 'float'; b.vy = FLOAT_SPEED;
         }
@@ -930,6 +936,12 @@
         if (b.enemy) {
           b.enemy.state = 'walk'; b.enemy.angry = true; b.enemy.x = b.x; b.enemy.y = b.y - b.enemy.r;
           b.enemy.vy = 0; SFX.play('rotate');
+        } else {
+          // 개수 제한을 없앤 대신(사용자 요청), 빈 거품이 조용히 사라지는
+          // 대신 눈에 보이게 "터지는" 느낌을 준다(점수는 없음 — 직접
+          // 터뜨린 게 아니라 시간이 다 돼서 사라지는 것이라 구분).
+          burst(b.x, b.y, ['#bfe9ff', '#fff'], 8);
+          SFX.play('pop');
         }
         bubbles.splice(i, 1);
       }
