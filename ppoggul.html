@@ -446,18 +446,39 @@
       playerStart: { x: cellX(best.c), y: cellFloorY(best.r) - CUSTOM_PLAYER_R }
     };
   }
-  function startCustomLevel(lv) {
+  // 커스텀 맵을 "제대로 된 게임"처럼 쓰려면(사용자 요청) 한 번 시작하면
+  // 내장 14레벨과 똑같이 계속 이어져야 한다: 클리어하면 붙여넣은 맵 세트의
+  // 다음 레벨로(breakout.html/기존 14레벨처럼 끝까지 가면 처음부터 돌려씀),
+  // 죽어서 다시 시작해도 내장 레벨로 조용히 돌아가지 않고 같은 커스텀 세트의
+  // 시작 레벨로 되돌아간다. customSessionLevels(붙여넣은 전체 세트)가 있고
+  // wallCollide가 true인 동안은 "지금 모드가 커스텀"이라는 뜻이고, 사용자가
+  // 레벨 드롭다운에서 내장 레벨을 직접 고르기 전까지는 계속 유지된다.
+  function loadCustomLevel(idx) {
+    customSessionIdx = ((idx % customSessionLevels.length) + customSessionLevels.length) % customSessionLevels.length;
+    var lv = customSessionLevels[customSessionIdx];
     wallCollide = true; customActive = lv;
     var built = buildCustomLevel(lv);
     platforms = built.platforms; enemies = built.enemies; candies = built.candies;
     bubbles = []; fruits = [];
     customPlayerStart = built.playerStart;
-    player = { x: built.playerStart.x, y: built.playerStart.y, vx: 0, vy: 0, r: CUSTOM_PLAYER_R, dir: 1, grounded: true, prevY: built.playerStart.y, standingBubble: null };
+    resetPlayer();
     speedBuffT = 0; rapidBuffT = 0; powerBuffT = 0; freezeT = 0;
+  }
+  function startCustomSession(levels, startIdx) {
+    customSessionLevels = levels; customStartIdx = startIdx;
     score = 0; lives = 3; state = 'run';
-    $('msg').textContent = '커스텀 맵 Level ' + lv.level + ' · 적 ' + enemies.length + '마리를 모두 가둬서 터뜨리세요';
+    loadCustomLevel(startIdx);
+    $('msg').textContent = '커스텀 맵 Level ' + customActive.level + ' · 적 ' + enemies.length + '마리를 모두 가둬서 터뜨리세요';
     $('go').textContent = '다시 시작';
     SFX.play('start'); SFX.musicStartIfNotOff(true);
+  }
+  // 탭/"다시 시작" 버튼의 공통 진입점 — 지금이 커스텀 세션 중이면(죽은
+  // 직후라 wallCollide는 그대로 true로 남아 있음) 같은 커스텀 세트의
+  // 시작 레벨로, 아니면(처음 실행 또는 사용자가 드롭다운에서 내장 레벨을
+  // 직접 골라 나간 뒤) 기존 newGame()으로 보낸다.
+  function restartCurrentMode() {
+    if (wallCollide && customSessionLevels.length) startCustomSession(customSessionLevels, customStartIdx);
+    else newGame();
   }
   // stepEnemies()의 커스텀 맵 버전 — "발판 끝에서 미리 꺾기" 대신 "앞에
   // 벽이 있으면 꺾기"만 본다(틈으로 떨어지는 건 미로 설계상 의도된 동작이라
@@ -561,6 +582,10 @@
   // (stepBodyWalled — 사방 벽, 옆 통로를 찾아 돌아가야 함)은 wallCollide
   // 플래그로만 분기해서 기존 14개 레벨 쪽 로직은 한 줄도 안 바꾼다.
   var wallCollide = false, customActive = null, customLevels = [], customPlayerStart = null;
+  // 붙여넣어 파싱된 전체 세트(customLevels)와는 별개로, "지금 진행 중인 세션"을
+  // 추적 — 레벨 클리어 때 다음 레벨로, 다시 시작할 때 처음 고른 레벨로 돌아갈
+  // 때 쓴다(모달의 customLevels는 다시 열 때마다 덮어써질 수 있어서 분리).
+  var customSessionLevels = [], customSessionIdx = 0, customStartIdx = 0;
   var mapCols = 0, mapRows = 0, mapCellW = 0, mapCellH = 0, mapTop = 28, currentWallGrid = null;
   // 32칸짜리 맵의 통로 폭(보통 3~4칸, 1칸=약 9px)에 맞춰 기존 PLAYER_R/ENEMY_R
   // (11/10)보다 작게 — 그래야 통로에 안 끼임.
@@ -585,7 +610,7 @@
   }
   function newGame() {
     var selIdx = parseInt($('lvSel').value, 10); if (isNaN(selIdx)) selIdx = 0;
-    wallCollide = false; customActive = null; customPlayerStart = null;
+    wallCollide = false; customActive = null; customPlayerStart = null; customSessionLevels = [];
     levelIdx = selIdx; score = 0; lives = 3; state = 'run';
     loadLevel(levelIdx);
     $('msg').textContent = '레벨 ' + (levelIdx + 1) + ' · 적 ' + enemies.length + '마리를 모두 가둬서 터뜨리세요';
@@ -622,10 +647,10 @@
     SFX.play('line'); SFX.play('win');
     celebrate();
     if (customActive) {
-      saveBest();
-      SFX.musicStop(true);
-      state = 'customcleared';
-      $('msg').innerHTML = '커스텀 맵 클리어! 점수 ' + score + ' (최고 ' + best + ') — 다시 플레이하려면 "맵" 버튼에서 다시 시작하세요';
+      // 내장 14레벨(idx % LEVELS.length)과 똑같이, 붙여넣은 세트를 끝까지
+      // 돌면 처음부터 다시 — 여기서 끝내지 않고 계속 이어서 플레이한다.
+      loadCustomLevel(customSessionIdx + 1);
+      $('msg').textContent = '커스텀 맵 Level ' + customActive.level + '! 적 ' + enemies.length + '마리를 모두 가둬서 터뜨리세요';
       return;
     }
     levelIdx++;
@@ -634,24 +659,26 @@
     $('lvSel').value = levelIdx % LEVELS.length;
   }
 
-  $('go').onclick = newGame;
+  $('go').onclick = restartCurrentMode;
   // 게임 중이 아닐 때는 레벨을 바꾸면 바로 그 레벨 모양을 미리 보여준다
-  // (레벨별로 하나씩 확인하기 편하도록).
+  // (레벨별로 하나씩 확인하기 편하도록). 커스텀 맵 플레이 중에 사용자가
+  // 직접 내장 레벨을 고르는 행동이라, 이때만 커스텀 세션에서 명시적으로
+  // 빠져나간다(그 전까지는 죽어도/다시 시작해도 커스텀 맵을 계속 이어감).
   $('lvSel').onchange = function () {
     if (state === 'run') return;
-    wallCollide = false; customActive = null;
+    wallCollide = false; customActive = null; customSessionLevels = [];
     levelIdx = parseInt(this.value, 10) || 0;
     loadLevel(levelIdx);
     draw();
   };
 
   function doJump() {
-    if (state !== 'run') { newGame(); return; }
+    if (state !== 'run') { restartCurrentMode(); return; }
     jumpFlashT = 1;
     if (player.grounded) { player.vy = JUMP_VY; player.grounded = false; player.standingBubble = null; SFX.play('jump'); }
   }
   function doShoot() {
-    if (state !== 'run') { newGame(); return; }
+    if (state !== 'run') { restartCurrentMode(); return; }
     shootFlashT = 1;
     if (shootCdT > 0) return;
     var active = 0, i, maxB = MAX_BUBBLES + (rapidBuffT > 0 ? 2 : 0);
@@ -1145,7 +1172,7 @@
       bind($('customStartBtn'), function () {
         if (customLevels.length === 0) return;
         var idx = parseInt($('customLvPick').value, 10); if (isNaN(idx)) idx = 0;
-        startCustomLevel(customLevels[idx]);
+        startCustomSession(customLevels, idx);
         closeCustom();
       });
     }
