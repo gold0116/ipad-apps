@@ -50,7 +50,7 @@
     <button class="btn gray" id="customCloseBtn" style="display:block;width:100%;margin-top:8px;">닫기</button>
   </div>
 </div>
-<script src="sound.js?v=53"></script>
+<script src="sound.js?v=54"></script>
 <script src="touchfx.js?v=3"></script>
 <script>
 (function () {
@@ -95,14 +95,21 @@
     // 바뀌어서, customMode를 직접 보면 한 프레임 늦은 값을 읽는 버그가
     // 있었음(커스텀 모드 처음 들어갈 때 420 상한이 잘못 적용됨).
     var capPx = (H === CUSTOM_H) ? Infinity : 420;
+    // iPad2 실기 확인: 커스텀 모드에서 window.innerWidth-24를 그대로 폭으로
+    // 썼더니 .wrap의 실제 콘텐츠 폭(최대 720px, 거기서 좌우 패딩 16px씩을
+    // 뺀 값 — 전부 border-box 기준)보다 더 커져서 가로 스크롤이 생기는
+    // 버그가 있었음 — 화면 너비가 아니라 .wrap이 실제로 내준 콘텐츠 폭을
+    // 상한으로 쓴다(핸드 레벨의 420 상한은 어차피 이 값보다 항상 작아서
+    // 전혀 안 바뀜).
+    var wrapEl = document.querySelector('.wrap');
+    var wrapCS = window.getComputedStyle ? window.getComputedStyle(wrapEl) : null;
+    var wrapPadX = wrapCS ? (parseFloat(wrapCS.paddingLeft) || 0) + (parseFloat(wrapCS.paddingRight) || 0) : 32;
+    var wrapContentW = wrapEl.getBoundingClientRect().width - wrapPadX;
     var w;
     if (H === CUSTOM_H) {
-      // 사용자 요청: 커스텀 모드는 아래 버튼이 화면 밖으로 밀려나도 좋으니
-      // 좌우를 최대한 채운다 — availH(버튼 영역을 뺀 나머지 높이) 제약을
-      // 빼고 화면 가로 폭만으로 결정한다.
-      w = window.innerWidth - 24;
+      w = wrapContentW;
     } else {
-      w = Math.min(window.innerWidth - 24, availH * (W / H), capPx);
+      w = Math.min(wrapContentW, availH * (W / H), capPx);
     }
     if (w < 220) w = 220;
     cv.style.width = w + 'px'; cv.style.height = (w * H / W) + 'px';
@@ -223,6 +230,10 @@
   function releaseDrag() { dragTouchId = null; dragActive = false; leftHeld = false; rightHeld = false; }
   cv.addEventListener('touchstart', function (e) {
     e.preventDefault();
+    // 사용자 확인: 시작 전(idle) 화면에서 점프·거품 영역 바깥을 짚으면
+    // 아무 반응이 없어서 "터치하면 시작"이라는 안내와 안 맞았음 — 시작 전
+    // 상태에서는 화면 어디를 짚어도(이동 영역 포함) 바로 시작하게 한다.
+    if (state === 'idle') { restartCurrentMode(); return; }
     var i, t, p;
     for (i = 0; i < e.changedTouches.length; i++) {
       t = e.changedTouches[i]; p = canvasLocal(t.clientX, t.clientY);
@@ -255,6 +266,7 @@
   cv.addEventListener('touchcancel', releaseDrag, false);
   var mouseDragging = false, mouseOriginClientX = 0;
   cv.addEventListener('mousedown', function (e) {
+    if (state === 'idle') { restartCurrentMode(); return; }
     var p = canvasLocal(e.clientX, e.clientY);
     if (tryZoneTap(p)) return;
     if (state !== 'run') return;
@@ -578,6 +590,23 @@
     $('msg').textContent = '커스텀 맵 Level ' + customActive.level + ' · 적 ' + enemies.length + '마리를 모두 가둬서 터뜨리세요';
     $('go').textContent = '다시 시작';
     SFX.play('start'); SFX.musicStartIfNotOff(true);
+  }
+  // 페이지를 열었을 때 저장된 커스텀 맵을 "곧바로 플레이 시작"이 아니라
+  // 시작 전(idle) 상태로만 준비해 둔다(사용자 확인: 갑자기 시작되니
+  // 당황스럽다 — 기존 14레벨처럼 화면은 보여주되 손대기 전엔 멈춰 있어야
+  // 함). startCustomSession()과 똑같이 맵을 불러오고 화면 크기까지
+  // 맞추지만, state는 'run'이 아니라 'idle'로 두고 "터치하면 시작" 안내만
+  // 띄운다 — 실제 시작은 restartCurrentMode()(화면 아무 데나 탭/점프·거품
+  // 버튼/"시작하기")가 맡아서 기존 startCustomSession()을 그대로 부른다.
+  function prepareCustomIdle(levels, startIdx) {
+    customSessionLevels = levels; customStartIdx = startIdx;
+    score = 0; lives = 3;
+    setCanvasMode(true);
+    loadCustomLevel(startIdx);
+    state = 'idle';
+    $('msg').textContent = '화면을 터치하면 시작해요 (커스텀 맵 Level ' + customActive.level + ')';
+    $('go').textContent = '시작하기';
+    draw();
   }
   // 탭/"다시 시작" 버튼의 공통 진입점 — 지금이 커스텀 세션 중이면(죽은
   // 직후라 customMode는 그대로 true로 남아 있음) 같은 커스텀 세트의
@@ -919,7 +948,11 @@
       // 경우만 보강).
       justFiredT: 220
     });
-    SFX.play(powerBuffT > 0 ? 'specialshoot' : 'shoot');
+    // 버블 슈터와 공유하는 기존 'shoot'/'specialshoot'는 그 게임 기준으로
+    // 볼륨이 작게 맞춰져 있어 iPad2 실기에서 거의 안 들린다는 피드백 —
+    // 버블 슈터 쪽 소리는 그대로 두고, 뽀글뽀글 전용으로 더 또렷하게 들리는
+    // 버전을 새로 추가해서 이쪽만 바꿔 쓴다.
+    SFX.play(powerBuffT > 0 ? 'ppoggulSpecialshoot' : 'ppoggulShoot');
   }
 
   function circleHit(ax, ay, ar, bx, by, br) {
@@ -1058,6 +1091,38 @@
           SFX.play('pop');
         }
         bubbles.splice(i, 1);
+      }
+    }
+    resolveBubbleOverlaps();
+  }
+
+  // 거품들이 천장에 떠올라 쌓일 때 서로 완전히 겹쳐버리던 문제(사용자 확인:
+  // 겹쳐 있으면 "이어져 있다"는 느낌이 안 나고 연쇄 터짐도 잘 안 보임) —
+  // float 상태 거품끼리만 원-원 겹침을 풀어서 맞닿은 채 옆으로 퍼지게
+  // 한다. 두 거품이 이미 같은 y(천장에 나란히 떠 있는 가장 흔한 경우)면
+  // dy=0이라 자동으로 순수 좌우 방향으로만 밀려남. 연쇄 판정(CHAIN_R=50)은
+  // 맞닿은 두 거품의 반지름 합(26~38)보다 훨씬 커서, 여기서 안 겹치게
+  // 떼어놔도 연쇄 터짐은 그대로 잘 된다.
+  function resolveBubbleOverlaps() {
+    for (var a = 0; a < bubbles.length; a++) {
+      var ba = bubbles[a];
+      if (ba.state !== 'float' || ba.popped) continue;
+      for (var c = a + 1; c < bubbles.length; c++) {
+        var bc = bubbles[c];
+        if (bc.state !== 'float' || bc.popped) continue;
+        var dx = bc.x - ba.x, dy = bc.y - ba.y;
+        var minDist = ba.r + bc.r;
+        var distSq = dx * dx + dy * dy;
+        if (distSq >= minDist * minDist) continue;
+        var dist = Math.sqrt(distSq), nx, ny;
+        if (dist > 0.0001) { nx = dx / dist; ny = dy / dist; }
+        else { nx = 1; ny = 0; } // 완전히 같은 자리에서 태어난 극히 드문 경우 임의로 좌우로 떼어냄
+        var push = (minDist - dist) / 2;
+        var prevAX = ba.x, prevBCX = bc.x;
+        ba.x -= nx * push; ba.y -= ny * push;
+        bc.x += nx * push; bc.y += ny * push;
+        if (customMode) { blockBubbleWallsX(ba, prevAX); blockBubbleWallsX(bc, prevBCX); }
+        ba.x = clamp(ba.x, ba.r, W - ba.r); bc.x = clamp(bc.x, bc.r, W - bc.r);
       }
     }
   }
@@ -1445,6 +1510,7 @@
 
   levelIdx = 0; score = 0; lives = 3;
   loadLevel(0);
+  $('msg').textContent = '화면을 터치하면 시작해요';
   draw();
   last = now(); frame();
 
@@ -1529,15 +1595,16 @@
       });
       // 저장된 맵 텍스트가 있으면 textarea를 채우고 바로 파싱까지 해서,
       // "불러오기"를 다시 누르지 않아도 레벨 목록/시작 버튼이 바로 보이게.
-      // 사용자 요청: 더 나아가 그 맵의 Level 1부터 자동으로 바로 시작한다
-      // (맵을 반복해서 다듬는 테스트 흐름이라, 매번 "맵"→"시작"을 다시
-      // 누르지 않아도 되게).
+      // 그 맵의 Level 1 화면을 바로 준비해 두지만(매번 "맵"→"시작"을 다시
+      // 누르지 않아도 되게), 사용자 확인: 곧바로 플레이가 시작되면 당황
+      // 스럽다 — 기존 14레벨처럼 화면만 보여주고 시작 전(idle) 상태로
+      // 두고, 터치해야 실제로 시작한다(prepareCustomIdle 참고).
       var savedMapText = '';
       try { savedMapText = localStorage.getItem(CUSTOM_MAP_STORAGE_KEY) || ''; } catch (e) {}
       if (savedMapText) {
         $('customMapInput').value = savedMapText;
         refreshCustomLevelList(savedMapText, true);
-        if (customLevels.length > 0) startCustomSession(customLevels, 0);
+        if (customLevels.length > 0) prepareCustomIdle(customLevels, 0);
       }
     }
     layout();

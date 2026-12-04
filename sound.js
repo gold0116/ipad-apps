@@ -838,7 +838,12 @@
     // 마작: 남은 타일을 다시 섞을 때의 "휘리릭"
     shuffle: function () { tone(500, 0.18, 'sawtooth', 0.09, 0, 1200); tone(700, 0.14, 'sawtooth', 0.07, 0.08, 1500); },
     // 경고 사이렌("위잉" x3) — 뽀글뽀글의 시간초과 유령처럼 위협이 다가올 때
-    siren:  function () { for (var i = 0; i < 3; i++) tone(260, 0.3, 'sawtooth', 0.14, i * 0.38, 560); }
+    siren:  function () { for (var i = 0; i < 3; i++) tone(260, 0.3, 'sawtooth', 0.14, i * 0.38, 560); },
+    // 뽀글뽀글 전용 거품 발사음 — 버블 슈터의 'shoot'/'specialshoot'와 같은
+    // 모양이지만 iPad2 실기에서도 잘 들리게 볼륨을 더 키우고 배음을 하나
+    // 더 얹었다(버블 슈터 쪽 소리는 그대로 두기 위해 새 이름으로 분리).
+    ppoggulShoot: function () { tone(300, 0.12, 'square', 0.16, 0, 900); tone(600, 0.06, 'square', 0.09, 0.02, 1100); },
+    ppoggulSpecialshoot: function () { tone(260, 0.14, 'sawtooth', 0.18, 0, 700); tone(520, 0.1, 'square', 0.14, 0.06, 900); }
   };
 
   // 게임 화면 위쪽에 "배경음" 선택 칸을 붙인다. 게임마다 선택을 기억하고,
@@ -948,7 +953,7 @@
       }
       if (FX[name]) FX[name]();
     },
-    version: 53,
+    version: 54,
     // ---- 리듬 게임 / MIDI 미리 듣기용 곡 시계 ----
     now: function () { return ctx ? ctx.currentTime : -1; },
     ready: function () { return !!ctx && (!ctx.state || ctx.state === 'running'); },
@@ -995,7 +1000,7 @@
     setLoop: function (v) { loopOn = !!v; if (loopOn) ended = false; },
     onMusicEnd: function (cb) { endCb = cb; },
     isPlaying: function () { return playing; },
-    info: function () { return { version: 53, supported: !!AC, started: !!ctx, state: ctx ? (ctx.state || '(없음)') : '(아직 없음)', muted: muted, music: playing, wanted: wanted, musicMuted: musicMuted }; },
+    info: function () { return { version: 54, supported: !!AC, started: !!ctx, state: ctx ? (ctx.state || '(없음)') : '(아직 없음)', muted: muted, music: playing, wanted: wanted, musicMuted: musicMuted }; },
     isMuted: function () { return muted; },
     setMuted: function (v) {
       muted = !!v; try { localStorage.setItem('sfxMuted', muted ? '1' : '0'); } catch (e) {}

@@ -1,9 +1,9 @@
 CACHE MANIFEST
-# v179 2026-12-03
+# v180 2026-12-04
 
 version.js?v=1
 emoji.js?v=16
-sound.js?v=53
+sound.js?v=54
 touchfx.js?v=3
 vfx.js?v=3
 vendor/webaudiofont/WebAudioFontPlayer.js?v=1
