@@ -45,6 +45,27 @@
   <ul id="list"></ul>
   <p id="empty" style="color:#888;font-size:15px;display:none">저장된 곡이 없어요. 아래에서 곡 텍스트를 붙여넣어 저장하세요.</p>
 
+  <div class="card" id="trimPanel" style="display:none">
+    <div id="trimTitle" style="font-size:16px;font-weight:bold;margin-bottom:6px"></div>
+    <div class="row">
+      <button class="btn" id="trimPlayOrig">▶ 원곡 재생</button>
+      <button class="btn gray" id="trimStop">정지</button>
+    </div>
+    <div class="row" id="trimPos" style="font-size:14px;color:#555">원곡을 재생하면서 자를 지점에서 아래 버튼을 눌러주세요.</div>
+    <div class="row">
+      <button class="btn" id="trimSetStart">여기를 시작점으로</button>
+      <button class="btn" id="trimSetEnd">여기를 끝점으로</button>
+    </div>
+    <div class="row" id="trimRange" style="font-size:14px;color:#555"></div>
+    <div class="row"><button class="btn gray" id="trimPreview">▶ 자른 구간만 미리듣기</button></div>
+    <div class="row">
+      <p style="margin:0 0 4px;font-size:14px">새 곡 이름(원곡은 그대로 남아요)</p>
+      <input type="text" id="trimName">
+    </div>
+    <div class="row"><button class="btn" id="trimSave">이 구간으로 저장</button> <button class="btn gray" id="trimCancel">닫기</button></div>
+    <div id="trimMsg"></div>
+  </div>
+
   <h2>곡 추가</h2>
   <p style="font-size:14px;margin:0 0 8px"><a href="midi-export.html" style="color:#2f6fed">MIDI 파일에서 곡 텍스트 만들기 →</a></p>
   <div class="card">
@@ -113,6 +134,7 @@
       var sub = document.createElement('div'); sub.className = 'sub'; sub.textContent = '음 ' + s.count + '개 · ' + fmt(s.seconds);
       var bp = document.createElement('button'); bp.className = 'btn'; bp.textContent = s.id === playingId ? '다시 재생' : '재생'; bp.onclick = function () { play(s); };
       var bs = document.createElement('button'); bs.className = 'btn gray'; bs.textContent = '배속 저장'; bs.onclick = function () { saveAtSpeed(s); };
+      var bt = document.createElement('button'); bt.className = 'btn gray'; bt.textContent = '자르기'; bt.onclick = function () { openTrim(s); };
       var bd = document.createElement('button'); bd.className = 'btn gray'; bd.textContent = '삭제';
       bd.onclick = function () {
         if (!confirm('"' + s.name + '"을(를) 삭제할까요?')) return;
@@ -120,7 +142,7 @@
         for (var k = 0; k < list.length; k++) if (list[k].id === s.id) { list.splice(k, 1); break; }
         store(); render();
       };
-      li.appendChild(nm); li.appendChild(sub); li.appendChild(bp); li.appendChild(bs); li.appendChild(bd); ul.appendChild(li);
+      li.appendChild(nm); li.appendChild(sub); li.appendChild(bp); li.appendChild(bs); li.appendChild(bt); li.appendChild(bd); ul.appendChild(li);
     })(list[i]);
   }
 
@@ -149,6 +171,116 @@
     say('"' + name + '"(으)로 저장했어요', false);
     render();
   }
+
+  // ---- 트림(구간 자르기) ----
+  // 노트 데이터에는 음파형(파형)이 없어서 눈으로 보고 자를 지점을 고르는
+  // UI를 만들 수 없다 — 대신 "원곡을 재생하면서, 자를 지점에서 버튼을
+  // 누르면 그 순간을 기록"하는 방식(사용자가 동의한 방식)을 쓴다. 곡
+  // 데이터의 시간은 전부 "박(beat)" 단위라(t/dur), 재생 중인 실제 경과
+  // 시간(초)을 그 곡의 bpm으로 "박"으로 환산해서 기록해 두면, 노트
+  // 배열에서 그 박 이후만 남기고 시작 박을 0으로 밀어주는 것만으로 자를
+  // 수 있다. 트림 중에는 항상 1배속·반복 없음으로 고정해서(전역 속도/
+  // 반복 설정과 무관하게) 경과 시간 ↔ 박 환산이 흐트러지지 않게 한다.
+  var trim = null; // { song, raw, startBeat, endBeat, playing, playStartMs, mode: 'orig'|'preview' }
+  var trimTimer = null;
+  function beatToSec(b) { return b * 60 / trim.raw.bpm; }
+  function secToBeat(s) { return s * trim.raw.bpm / 60; }
+  function openTrim(s) {
+    stop();
+    var raw;
+    try { raw = JSON.parse(s.text); } catch (e) { say('곡 데이터를 읽을 수 없어요', true); return; }
+    trim = { song: s, raw: raw, startBeat: 0, endBeat: raw.beats, playing: false, playStartMs: 0, mode: 'orig' };
+    $('trimTitle').textContent = '자르기: ' + s.name;
+    $('trimName').value = s.name + ' (자른 곡)';
+    $('trimMsg').className = ''; $('trimMsg').textContent = '';
+    $('trimPos').textContent = '원곡을 재생하면서 자를 지점에서 아래 버튼을 눌러주세요.';
+    updateTrimRange();
+    $('trimPanel').style.display = 'block';
+    $('trimPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  function closeTrim() {
+    SFX.musicStop(true); clearInterval(trimTimer); trimTimer = null;
+    trim = null; $('trimPanel').style.display = 'none';
+  }
+  function updateTrimRange() {
+    $('trimRange').textContent = '선택한 구간: ' + fmt(beatToSec(trim.startBeat)) + ' ~ ' + fmt(beatToSec(trim.endBeat)) + ' (' + fmt(beatToSec(trim.endBeat - trim.startBeat)) + ')';
+  }
+  function trimElapsedBeat() {
+    if (!trim.playing) return trim.mode === 'preview' ? trim.startBeat : 0;
+    var sec = (Date.now() - trim.playStartMs) / 1000;
+    if (trim.mode === 'orig') { var b = secToBeat(sec); return b > trim.raw.beats ? trim.raw.beats : b; }
+    var b2 = trim.startBeat + secToBeat(sec);
+    return b2 > trim.endBeat ? trim.endBeat : b2;
+  }
+  function trimTick() {
+    if (!trim || !trim.playing) return;
+    var cur = trimElapsedBeat();
+    var totalSec = trim.mode === 'orig' ? beatToSec(trim.raw.beats) : beatToSec(trim.endBeat - trim.startBeat);
+    var curSec = trim.mode === 'orig' ? beatToSec(cur) : beatToSec(cur - trim.startBeat);
+    $('trimPos').textContent = '현재 위치: ' + fmt(curSec) + ' / ' + fmt(totalSec) + (trim.mode === 'preview' ? ' (자른 구간 미리듣기)' : ' (원곡)');
+  }
+  function buildTrimmedObj(raw, startBeat, endBeat) {
+    var notes = [];
+    for (var i = 0; i < raw.notes.length; i++) {
+      var t = raw.notes[i][0];
+      if (t >= startBeat && t < endBeat) notes.push([t - startBeat, raw.notes[i][1], raw.notes[i][2]]);
+    }
+    return { name: raw.name, bpm: raw.bpm, beats: endBeat - startBeat, notes: notes, mix: raw.mix, tn: raw.tn };
+  }
+  $('trimPlayOrig').onclick = function () {
+    if (!trim) return;
+    SFX.setLoop(false); SFX.setTempo(1);
+    var r = SFX.defineSong('__trimOrig', trim.raw);
+    if (!r.ok) { $('trimMsg').className = 'err'; $('trimMsg').textContent = '재생할 수 없어요: ' + r.error; return; }
+    SFX.setSong('__trimOrig'); SFX.musicStart(true);
+    trim.mode = 'orig'; trim.playing = true; trim.playStartMs = Date.now();
+    clearInterval(trimTimer); trimTimer = setInterval(trimTick, 200); trimTick();
+  };
+  $('trimStop').onclick = function () {
+    SFX.musicStop(true);
+    if (trim) trim.playing = false;
+    clearInterval(trimTimer); trimTimer = null;
+  };
+  $('trimSetStart').onclick = function () {
+    if (!trim) return;
+    var b = trimElapsedBeat();
+    if (b >= trim.endBeat) { $('trimMsg').className = 'err'; $('trimMsg').textContent = '시작점은 끝점보다 앞에 있어야 해요'; return; }
+    trim.startBeat = b; $('trimMsg').textContent = ''; updateTrimRange();
+  };
+  $('trimSetEnd').onclick = function () {
+    if (!trim) return;
+    var b = trimElapsedBeat();
+    if (b <= trim.startBeat) { $('trimMsg').className = 'err'; $('trimMsg').textContent = '끝점은 시작점보다 뒤에 있어야 해요'; return; }
+    trim.endBeat = b; $('trimMsg').textContent = ''; updateTrimRange();
+  };
+  $('trimPreview').onclick = function () {
+    if (!trim) return;
+    var obj = buildTrimmedObj(trim.raw, trim.startBeat, trim.endBeat);
+    var r = SFX.defineSong('__trimPreview', obj);
+    if (!r.ok) { $('trimMsg').className = 'err'; $('trimMsg').textContent = '미리듣기 실패: ' + r.error; return; }
+    SFX.setLoop(false); SFX.setTempo(1);
+    SFX.setSong('__trimPreview'); SFX.musicStart(true);
+    trim.mode = 'preview'; trim.playing = true; trim.playStartMs = Date.now();
+    clearInterval(trimTimer); trimTimer = setInterval(trimTick, 200); trimTick();
+  };
+  $('trimSave').onclick = function () {
+    if (!trim) return;
+    var name = $('trimName').value.replace(/^\s+|\s+$/g, '') || (trim.song.name + ' (자른 곡)');
+    var obj = buildTrimmedObj(trim.raw, trim.startBeat, trim.endBeat);
+    obj.name = name;
+    var r = SFX.defineSong('__trimSaveCheck', obj);
+    if (!r.ok) { $('trimMsg').className = 'err'; $('trimMsg').textContent = '저장할 수 없어요: ' + r.error; return; }
+    var seconds = (obj.beats || 0) * 60 / obj.bpm;
+    var idx = -1, i;
+    for (i = 0; i < list.length; i++) if (list[i].name === name) idx = i;
+    var entry = { id: idx >= 0 ? list[idx].id : 's' + new Date().getTime(), name: name, count: obj.notes.length, seconds: seconds, text: JSON.stringify(obj) };
+    if (idx >= 0) list[idx] = entry; else list.push(entry);
+    if (!store()) { if (idx < 0) list.pop(); return; }
+    closeTrim();
+    say('"' + name + '"(으)로 저장했어요', false);
+    render();
+  };
+  $('trimCancel').onclick = closeTrim;
 
   function playObj(id, obj, name) {
     var r = SFX.defineSong('cur_' + id, obj);
