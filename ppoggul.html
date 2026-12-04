@@ -144,7 +144,12 @@
   // 넉넉하되 2층을 한번에 뛰어넘지는 못하게) GRAVITY/JUMP_VY를 맞췄다.
   var COLS = 10, CELL_W = W / COLS, ROWS = 6, TOP_Y = 40, ROW_GAP = 65;
   var GROUND_Y = TOP_Y + ROWS * ROW_GAP;
-  var GRAVITY = 0.0016, JUMP_VY = -0.56, MAX_VX = 0.13;
+  var GRAVITY = 0.0016, JUMP_VY = -0.56;
+  // 사용자 확인: 처음부터(사탕 없이도) 이동 속도가 너무 빠름 — 기존
+  // 속도(0.13)를 "사탕을 먹었을 때(100%)"로 바꾸고, 평소 속도는 그
+  // 절반(50%)으로 낮춤(아래 step()의 speedBuffT 배율도 1.6배→2배로 맞춰
+  // 다시 0.13이 되게 함).
+  var MAX_VX = 0.065;
   var PLAYER_R = 11, ENEMY_R = 10;
   // 사용자 요청으로 거품 발사 규칙을 바꿈: 이전엔 빠르게 쏠 수 있지만 떠
   // 있는 개수가 MAX_BUBBLES를 넘으면 더 못 쏘는 "개수 제한형"이었는데,
@@ -1221,7 +1226,7 @@
     if (rapidBuffT > 0) rapidBuffT -= dt;
     if (powerBuffT > 0) powerBuffT -= dt;
     if (freezeT > 0) freezeT -= dt;
-    var maxVx = MAX_VX * (speedBuffT > 0 ? 1.6 : 1);
+    var maxVx = MAX_VX * (speedBuffT > 0 ? 2 : 1);
     var target = (leftHeld && !rightHeld) ? -maxVx : (rightHeld && !leftHeld) ? maxVx : 0;
     player.vx = target;
     if (target < 0) player.dir = -1; else if (target > 0) player.dir = 1;
