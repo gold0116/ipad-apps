@@ -51,12 +51,17 @@
       <button class="btn" id="trimPlayOrig">▶ 원곡 재생</button>
       <button class="btn gray" id="trimStop">정지</button>
     </div>
-    <div class="row" id="trimPos" style="font-size:14px;color:#555">원곡을 재생하면서 자를 지점에서 아래 버튼을 눌러주세요.</div>
+    <div class="row"><input type="range" id="trimSeek" min="0" max="0" step="0.1" value="0" style="width:100%"></div>
+    <div class="row" id="trimPos" style="font-size:14px;color:#555">원곡을 재생하면서 자를 지점에서 아래 버튼을 눌러주세요(재생바를 끌어서 바로 이동할 수도 있어요).</div>
     <div class="row">
       <button class="btn" id="trimSetStart">여기를 시작점으로</button>
       <button class="btn" id="trimSetEnd">여기를 끝점으로</button>
     </div>
     <div class="row" id="trimRange" style="font-size:14px;color:#555"></div>
+    <div class="row">
+      시작(초) <input type="number" id="trimStartSecInput" step="0.1" style="width:70px">
+      &nbsp; 끝(초) <input type="number" id="trimEndSecInput" step="0.1" style="width:70px">
+    </div>
     <div class="row"><button class="btn gray" id="trimPreview">▶ 자른 구간만 미리듣기</button></div>
     <div class="row">
       <p style="margin:0 0 4px;font-size:14px">새 곡 이름(원곡은 그대로 남아요)</p>
@@ -181,19 +186,20 @@
   // 배열에서 그 박 이후만 남기고 시작 박을 0으로 밀어주는 것만으로 자를
   // 수 있다. 트림 중에는 항상 1배속·반복 없음으로 고정해서(전역 속도/
   // 반복 설정과 무관하게) 경과 시간 ↔ 박 환산이 흐트러지지 않게 한다.
-  var trim = null; // { song, raw, startBeat, endBeat, playing, playStartMs, mode: 'orig'|'preview' }
-  var trimTimer = null;
+  var trim = null; // { song, raw, startBeat, endBeat, base, playing, playStartMs, mode: 'orig'|'preview' }
+  var trimTimer = null, trimSeekDragging = false;
   function beatToSec(b) { return b * 60 / trim.raw.bpm; }
   function secToBeat(s) { return s * trim.raw.bpm / 60; }
   function openTrim(s) {
     stop();
     var raw;
     try { raw = JSON.parse(s.text); } catch (e) { say('곡 데이터를 읽을 수 없어요', true); return; }
-    trim = { song: s, raw: raw, startBeat: 0, endBeat: raw.beats, playing: false, playStartMs: 0, mode: 'orig' };
+    trim = { song: s, raw: raw, startBeat: 0, endBeat: raw.beats, base: 0, playing: false, playStartMs: 0, mode: 'orig' };
     $('trimTitle').textContent = '자르기: ' + s.name;
     $('trimName').value = s.name + ' (자른 곡)';
     $('trimMsg').className = ''; $('trimMsg').textContent = '';
-    $('trimPos').textContent = '원곡을 재생하면서 자를 지점에서 아래 버튼을 눌러주세요.';
+    $('trimPos').textContent = '원곡을 재생하면서 자를 지점에서 아래 버튼을 눌러주세요(재생바를 끌어서 바로 이동할 수도 있어요).';
+    $('trimSeek').min = 0; $('trimSeek').max = beatToSec(raw.beats).toFixed(2); $('trimSeek').value = 0;
     updateTrimRange();
     $('trimPanel').style.display = 'block';
     $('trimPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -204,11 +210,18 @@
   }
   function updateTrimRange() {
     $('trimRange').textContent = '선택한 구간: ' + fmt(beatToSec(trim.startBeat)) + ' ~ ' + fmt(beatToSec(trim.endBeat)) + ' (' + fmt(beatToSec(trim.endBeat - trim.startBeat)) + ')';
+    $('trimStartSecInput').value = beatToSec(trim.startBeat).toFixed(1);
+    $('trimEndSecInput').value = beatToSec(trim.endBeat).toFixed(1);
   }
+  // trimElapsedBeat()은 항상 "원곡 기준 절대 박"을 돌려준다(재생 모드가
+  // orig든 preview든 공통) — base(이번 재생이 원곡의 어느 박에서부터
+  // 시작했는지, 탐색바로 건너뛴 지점)에 재생 경과 시간을 박으로 환산해
+  // 더하는 식. preview(자른 구간만 미리듣기)는 base 역할을 startBeat가
+  // 대신한다.
   function trimElapsedBeat() {
-    if (!trim.playing) return trim.mode === 'preview' ? trim.startBeat : 0;
+    if (!trim.playing) return trim.mode === 'preview' ? trim.startBeat : trim.base;
     var sec = (Date.now() - trim.playStartMs) / 1000;
-    if (trim.mode === 'orig') { var b = secToBeat(sec); return b > trim.raw.beats ? trim.raw.beats : b; }
+    if (trim.mode === 'orig') { var b = trim.base + secToBeat(sec); return b > trim.raw.beats ? trim.raw.beats : b; }
     var b2 = trim.startBeat + secToBeat(sec);
     return b2 > trim.endBeat ? trim.endBeat : b2;
   }
@@ -218,6 +231,7 @@
     var totalSec = trim.mode === 'orig' ? beatToSec(trim.raw.beats) : beatToSec(trim.endBeat - trim.startBeat);
     var curSec = trim.mode === 'orig' ? beatToSec(cur) : beatToSec(cur - trim.startBeat);
     $('trimPos').textContent = '현재 위치: ' + fmt(curSec) + ' / ' + fmt(totalSec) + (trim.mode === 'preview' ? ' (자른 구간 미리듣기)' : ' (원곡)');
+    if (!trimSeekDragging) $('trimSeek').value = beatToSec(cur).toFixed(2); // cur는 항상 원곡 기준 절대 박이라 탐색바(원곡 전체 길이 기준)와 그대로 맞음
   }
   function buildTrimmedObj(raw, startBeat, endBeat) {
     var notes = [];
@@ -227,15 +241,35 @@
     }
     return { name: raw.name, bpm: raw.bpm, beats: endBeat - startBeat, notes: notes, mix: raw.mix, tn: raw.tn };
   }
-  $('trimPlayOrig').onclick = function () {
+  // 탐색바로 긴 곡 중간의 아무 지점으로 바로 건너뛰어 재생 — sound.js를
+  // 건드리지 않고(항상 박 0부터만 재생 가능), "그 지점부터 끝까지"만 담은
+  // 임시 곡을 매번 새로 만들어 재생하는 방식으로 구현(buildTrimmedObj를
+  // 그대로 재사용).
+  function seekTo(beat) {
     if (!trim) return;
-    SFX.setLoop(false); SFX.setTempo(1);
-    var r = SFX.defineSong('__trimOrig', trim.raw);
+    beat = beat < 0 ? 0 : (beat > trim.raw.beats ? trim.raw.beats : beat);
+    var obj = buildTrimmedObj(trim.raw, beat, trim.raw.beats);
+    var r = SFX.defineSong('__trimOrig', obj);
     if (!r.ok) { $('trimMsg').className = 'err'; $('trimMsg').textContent = '재생할 수 없어요: ' + r.error; return; }
+    SFX.setLoop(false); SFX.setTempo(1);
     SFX.setSong('__trimOrig'); SFX.musicStart(true);
-    trim.mode = 'orig'; trim.playing = true; trim.playStartMs = Date.now();
+    trim.mode = 'orig'; trim.base = beat; trim.playing = true; trim.playStartMs = Date.now();
     clearInterval(trimTimer); trimTimer = setInterval(trimTick, 200); trimTick();
-  };
+  }
+  $('trimPlayOrig').onclick = function () { if (trim) seekTo(0); };
+  (function () {
+    function dragStart() { trimSeekDragging = true; }
+    $('trimSeek').addEventListener('mousedown', dragStart, false);
+    $('trimSeek').addEventListener('touchstart', dragStart, false);
+    $('trimSeek').addEventListener('input', function () {
+      if (!trim) return;
+      $('trimPos').textContent = '이동 위치: ' + fmt(parseFloat(this.value) || 0) + ' (손을 떼면 그 지점부터 재생돼요)';
+    }, false);
+    $('trimSeek').addEventListener('change', function () {
+      trimSeekDragging = false;
+      if (trim) seekTo(secToBeat(parseFloat(this.value) || 0));
+    }, false);
+  })();
   $('trimStop').onclick = function () {
     SFX.musicStop(true);
     if (trim) trim.playing = false;
@@ -251,6 +285,22 @@
     if (!trim) return;
     var b = trimElapsedBeat();
     if (b <= trim.startBeat) { $('trimMsg').className = 'err'; $('trimMsg').textContent = '끝점은 시작점보다 뒤에 있어야 해요'; return; }
+    trim.endBeat = b; $('trimMsg').textContent = ''; updateTrimRange();
+  };
+  // 숫자(초)로 직접 입력 — 긴 곡에서 재생하며 기다리지 않고 바로 지정할
+  // 수 있게(사용자 요청).
+  $('trimStartSecInput').onchange = function () {
+    if (!trim) return;
+    var sec = parseFloat(this.value); if (isNaN(sec) || sec < 0) sec = 0;
+    var b = secToBeat(sec);
+    if (b >= trim.endBeat) { $('trimMsg').className = 'err'; $('trimMsg').textContent = '시작점은 끝점보다 앞이어야 해요'; updateTrimRange(); return; }
+    trim.startBeat = b; $('trimMsg').textContent = ''; updateTrimRange();
+  };
+  $('trimEndSecInput').onchange = function () {
+    if (!trim) return;
+    var sec = parseFloat(this.value); if (isNaN(sec)) sec = beatToSec(trim.raw.beats);
+    var b = secToBeat(sec); if (b > trim.raw.beats) b = trim.raw.beats;
+    if (b <= trim.startBeat) { $('trimMsg').className = 'err'; $('trimMsg').textContent = '끝점은 시작점보다 뒤여야 해요'; updateTrimRange(); return; }
     trim.endBeat = b; $('trimMsg').textContent = ''; updateTrimRange();
   };
   $('trimPreview').onclick = function () {
