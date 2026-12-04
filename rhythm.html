@@ -37,6 +37,8 @@
     <div class="sec">멜로디로 쓸 파트 <span style="font-weight:normal;color:#777;font-size:13px">(곡에 파트 정보가 있을 때만)</span></div>
     <div id="trks"></div>
   </div>
+  <div class="sec">음색</div>
+  <div><select id="inst" style="font-size:18px;padding:8px;max-width:100%"></select></div>
   <div class="sec">난이도</div>
   <div id="diffs"></div>
   <div class="sec">줄 수</div>
@@ -59,6 +61,7 @@
 </div>
 <div id="res"><div class="in" id="resin"></div></div>
 
+<script src="vendor/webaudiofont/WebAudioFontPlayer.js?v=1"></script>
 <script src="sound.js?v=54"></script>
 <script>
 (function () {
@@ -73,7 +76,7 @@
   var SPEEDS = [{ id: 0, name: '느림', v: 0.8 }, { id: 1, name: '보통', v: 1.0 }, { id: 2, name: '빠름', v: 1.25 }];
   var NAMES = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#', '라', '라#', '시'];
   function $(id) { return document.getElementById(id); }
-  var cfg = { song: 'tetris', diff: 'normal', speed: 1, off: 0, lanes: 4, trk: 'auto' };
+  var cfg = { song: 'tetris', diff: 'normal', speed: 1, off: 0, lanes: 4, trk: 'auto', inst: '' };
   try { var c0 = JSON.parse(localStorage.getItem('rhythmCfg') || '{}'); for (var k in c0) cfg[k] = c0[k]; } catch (e) {}
   var best = {};
   try { best = JSON.parse(localStorage.getItem('rhythmBest') || '{}'); } catch (e) {}
@@ -282,6 +285,18 @@
     var b = best[bestKey()];
     $('best').textContent = b ? '이 곡·난이도·줄 수 최고 기록: ' + b.score + '점 (' + b.grade + ')' : '아직 기록이 없어요';
   }
+  // 음색: "내 음악"과 같은 고음질 샘플 악기 목록
+  (function () {
+    var sel = $('inst'), ins = SFX.instruments(), i, o;
+    o = document.createElement('option'); o.value = ''; o.textContent = '기본 소리'; sel.appendChild(o);
+    for (i = 0; i < ins.length; i++) {
+      if (!ins[i].hq) continue;
+      o = document.createElement('option'); o.value = ins[i].id; o.textContent = ins[i].label + ' (고음질)'; sel.appendChild(o);
+    }
+    for (i = 0; i < sel.options.length; i++) if (sel.options[i].value === cfg.inst) sel.value = cfg.inst;
+    cfg.inst = sel.value;
+    sel.onchange = function () { cfg.inst = sel.value; saveCfg(); };
+  })();
   $('offm').onclick = function () { cfg.off -= 10; saveCfg(); drawMenu(); };
   $('offp').onclick = function () { cfg.off += 10; saveCfg(); drawMenu(); };
 
@@ -321,16 +336,24 @@
     if (!G.notes.length) { alert('이 곡에서 노트를 만들지 못했어요'); quit(); return; }
     G.end = G.notes[G.notes.length - 1].t + 1.5;
     G.speed = 560 * SPEEDS[cfg.speed].v * (H / 700);
-    waitReady();
+    SFX.setMusicInstrument(cfg.inst || null);
+    waitReady(G);
   }
-  function waitReady() {
-    if (!G) return;
-    if (SFX.ready() || G.wait > 60) { begin(); return; }
-    G.wait++; draw(); setTimeout(waitReady, 50);
+  // 소리가 열리고 음색 샘플까지 불러온 뒤 시작한다 (샘플은 최대 약 20초 기다리고 안 되면 기본 소리)
+  function waitReady(game) {
+    if (!G || G !== game) return;
+    var ok = SFX.ready() || G.wait > 60;
+    if (ok && cfg.inst) {
+      SFX.ensureInstrumentSample(cfg.inst);
+      var st = SFX.instrumentSampleStatus(cfg.inst);
+      if ((st === 'idle' || st === 'loading') && G.wait < 400) ok = false;
+    }
+    if (ok) { begin(); return; }
+    G.wait++; draw(); setTimeout(function () { waitReady(game); }, 50);
   }
   function begin() {
     var T0 = SFX.songPlay(cfg.song, 2.2);
-    if (T0 < 0) { alert('소리를 시작하지 못했어요. 한 번 더 눌러 보세요.'); quit(); return; }
+    if (!SFX.isPlaying()) { alert('소리를 시작하지 못했어요. 한 번 더 눌러 보세요.'); quit(); return; }
     G.T0 = T0; G.d = now() / 1000 - SFX.now(); G.started = true;
     frame();
   }
