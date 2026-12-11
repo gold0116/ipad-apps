@@ -36,7 +36,7 @@
   <div class="card"><h3>난이도</h3><div id="diffs"></div></div>
   <div class="card"><h3>속도</h3><div id="speeds"></div></div>
   <div class="card"><h3>건반 수(흰 건반)</h3><div id="keycounts"></div></div>
-  <div class="card"><h3>반주(내가 안 치는 음)</h3><div id="backs"></div></div>
+  <div class="card"><h3>반주 (내가 안 치는 음을 컴퓨터가 연주)</h3><div id="backs"></div></div>
 </div>
 <div id="game">
   <canvas id="cv"></canvas>
@@ -163,6 +163,13 @@
       if (lastAt[key] !== undefined && n.t - lastAt[key] < 0.1) { n.mine = false; back.push(n); continue; }
       lastAt[key] = n.t; n.key = key; n.j = 0; out.push(n);
     }
+    // 눌러야 하는 길이(hold): 같은 건반의 다음 음이 오기 전에는 떼야 하므로 거기서 자른다
+    var nextAt = {};
+    for (i = out.length - 1; i >= 0; i--) {
+      n = out[i];
+      n.hold = nextAt[n.key] === undefined ? n.dur : Math.max(0.08, Math.min(n.dur, nextAt[n.key] - n.t - 0.08));
+      nextAt[n.key] = n.t;
+    }
     back.sort(byTime);
     return { chart: out, back: back, w0: best, count: count, folded: chart.length - bestScore };
   }
@@ -200,11 +207,13 @@
     buttons('modes', [['wait', '연습 (맞게 누를 때까지 기다림)'], ['play', '게임 (박자 맞추기)'], ['auto', '듣기 (자동 연주)']], cfg.mode, function (v) { cfg.mode = v; });
     buttons('hands', [['r', '오른손'], ['l', '왼손'], ['both', '양손']], cfg.hand, function (v) { cfg.hand = v; });
     buttons('diffs', [['easy', '쉬움'], ['normal', '보통'], ['full', '원곡 그대로']], cfg.diff, function (v) { cfg.diff = v; });
-    buttons('speeds', [[0.5, '0.5배'], [0.75, '0.75배'], [1, '1배']], cfg.speed, function (v) { cfg.speed = v; });
+    buttons('speeds', [[0.25, '0.25배'], [0.5, '0.5배'], [0.75, '0.75배'], [1, '1배'], [1.25, '1.25배'], [1.5, '1.5배'], [2, '2배']], cfg.speed, function (v) { cfg.speed = v; });
     buttons('keycounts', [[0, '자동'], [8, '8'], [12, '12'], [15, '15'], [22, '22']], cfg.keys, function (v) { cfg.keys = v; });
     buttons('backs', [[1, '켜기'], [0, '끄기']], cfg.back, function (v) { cfg.back = v; });
     var c = makeChart(curSong(), cfg.hand, cfg.diff, cfg.keys), best = bests()[bestKey()];
-    $('info').textContent = '칠 음 ' + c.chart.length + '개 · 흰 건반 ' + c.count + '개' +
+    var who = cfg.mode === 'auto' ? '컴퓨터가 전부 연주' : '내가 칠 음 ' + c.chart.length + '개 · ' +
+      (cfg.back ? '컴퓨터 반주 ' + c.back.length + '개' : '반주 꺼짐');
+    $('info').textContent = who + ' · 흰 건반 ' + c.count + '개' +
       (c.folded ? ' · ' + c.folded + '개는 옥타브를 옮겨 표시' : '') +
       (best !== undefined ? ' · 최고 정확도 ' + best + '%' : '') + ' · 가로 화면 추천';
     $('start').disabled = !c.chart.length;
@@ -262,7 +271,7 @@
     G = { chart: c.chart, back: c.back, w0: c.w0, count: c.count, mode: cfg.mode, speed: cfg.speed,
           t: Math.min(c.chart[0].t, c.back.length ? c.back[0].t : c.chart[0].t) - (LOOK + 0.6) * cfg.speed,
           end: end + 1, ci: 0, bi: 0, last: 0, raf: 0, paused: false, done: false, ready: false, wait: 0,
-          lit: {}, flash: {}, hit: 0, perfect: 0, miss: 0, wrong: 0, combo: 0, maxCombo: 0, msg: '', msgCol: '#fff', msgAt: 0 };
+          holds: [], touch: {}, early: 0, hit: 0, perfect: 0, miss: 0, wrong: 0, combo: 0, maxCombo: 0, msg: '', msgCol: '#fff', msgAt: 0 };
     $('menu').style.display = 'none'; $('top').style.display = 'none'; $('res').style.display = 'none';
     $('game').style.display = 'block'; $('pause').textContent = '일시정지';
     window.scrollTo(0, 0);
@@ -298,7 +307,7 @@
     if (G.mode === 'auto') {
       while (G.ci < N.length && N[G.ci].t <= t) {
         n = N[G.ci]; n.j = 1; sound(n.midi, n.dur / G.speed);
-        G.lit[n.key] = clock() + Math.max(120, n.dur / G.speed * 1000 - 40);
+        G.holds.push({ n: n, down: true });
         G.ci++;
       }
     } else if (G.mode === 'play') {
@@ -312,33 +321,62 @@
       if (cfg.back || G.mode === 'auto') sound(B[G.bi].midi, B[G.bi].dur / G.speed);
       G.bi++;
     }
+    // 길이가 다 지나간 노트는 치운다
+    for (var i = G.holds.length - 1; i >= 0; i--) if (t >= G.holds[i].n.t + G.holds[i].n.hold) G.holds.splice(i, 1);
   }
   function say(text, color) { G.msg = text; G.msgCol = color; G.msgAt = clock(); }
 
-  function press(key) {
+  // 건반 소리는 손을 뗄 때까지 난다. 아주 짧게 톡 쳐도 최소한의 길이는 들리게 한다
+  function press(key, id) {
     if (!G || !G.ready || G.done || G.paused) return;
-    G.flash[key.midi] = clock() + 180;
-    if (G.mode === 'auto') { sound(key.midi, 0.5); return; }
+    release(id);
+    var n = judge(key.midi);
+    var minSec = n ? Math.min(0.3, n.hold / G.speed) : 0.2;
+    G.touch[id] = { midi: key.midi, note: n, minUntil: clock() + minSec * 1000,
+                    handle: SFX.liveNoteOn(n ? n.midi : key.midi, 'piano', false, false) };
+    if (n && G.mode !== 'auto') G.holds.push({ n: n, down: true, id: id });
+  }
+  function release(id) {
+    if (!G || !G.touch[id]) return;
+    var p = G.touch[id], wait = p.minUntil - clock(), i, h;
+    delete G.touch[id];
+    if (wait > 0) setTimeout(function () { p.handle.stop(); }, wait); else p.handle.stop();
+    for (i = 0; i < G.holds.length; i++) {
+      h = G.holds[i];
+      if (h.id !== id || h.n !== p.note || !h.down) continue;
+      h.down = false;
+      // 실제 시간으로 0.4초 넘게 눌러야 하는 음을 70%도 안 채우고 뗀 경우만 알려준다
+      if (h.n.hold / G.speed > 0.4 && G.t < h.n.t + h.n.hold * 0.7) { G.early++; say('조금 더 길게', '#ffb13d'); }
+      else G.holds.splice(i, 1);
+      break;
+    }
+  }
+  function releaseAll() {
+    if (!G) return;
+    for (var id in G.touch) if (G.touch.hasOwnProperty(id)) { G.touch[id].minUntil = 0; release(id); }
+  }
+  // 누른 건반에 해당하는 노트를 찾아 판정한다. 맞는 노트가 없으면 null
+  function judge(midi) {
+    if (G.mode === 'auto') return null;
     var N = G.chart, i, n, off, best = null, bestOff = 9;
     for (i = G.ci; i < N.length; i++) {
       n = N[i]; off = (G.t - n.t) / G.speed;  // 실제 시간(초). + 는 늦음
       if (off < -GOOD) break;
-      if (n.j || n.key !== key.midi) continue;
+      if (n.j || n.key !== midi) continue;
       if (G.mode === 'wait') { best = n; bestOff = 0; break; }
       if (Math.abs(off) < Math.abs(bestOff)) { best = n; bestOff = off; }
     }
-    if (!best || (G.mode === 'play' && Math.abs(bestOff) > GOOD)) {
-      sound(key.midi, 0.5); G.wrong++; G.combo = 0;
-      return;
-    }
     // 연습 모드는 지금 기다리는 박보다 뒤의 음을 미리 누를 수 없다
-    if (G.mode === 'wait' && best.t - N[G.ci].t > 0.04) { sound(key.midi, 0.5); G.wrong++; G.combo = 0; return; }
-    sound(best.midi, best.dur / G.speed);
+    if (!best || (G.mode === 'play' && Math.abs(bestOff) > GOOD) || (G.mode === 'wait' && best.t - N[G.ci].t > 0.04)) {
+      G.wrong++; G.combo = 0;
+      return null;
+    }
     best.j = 1; G.hit++; G.combo++;
     if (G.combo > G.maxCombo) G.maxCombo = G.combo;
     if (G.mode === 'wait') say('좋아요', '#5ee08a');
     else if (Math.abs(bestOff) <= PERFECT) { G.perfect++; say('PERFECT', '#ffe14a'); }
     else say(bestOff > 0 ? 'GOOD · 느림' : 'GOOD · 빠름', '#5ee08a');
+    return best;
   }
 
   function draw() {
@@ -351,6 +389,12 @@
     var due = {}, N = G.chart;
     for (i = G.ci; i < N.length && N[i].t - G.t <= 0.12 * G.speed; i++) if (!N[i].j) due[N[i].key] = N[i].right ? 1 : 0;
 
+    // 누르고 있어야 하는 건반
+    var holding = {};
+    for (i = 0; i < G.holds.length; i++) if (G.holds[i].down) holding[G.holds[i].n.key] = 1;
+    var pressed = {}, id;
+    for (id in G.touch) if (G.touch.hasOwnProperty(id)) pressed[G.touch[id].midi] = 1;
+
     // 떨어지는 노트
     var pps = hitY / LOOK, y, h;
     for (i = G.ci; i < N.length; i++) {
@@ -359,10 +403,20 @@
       if (y < 0) break;
       if (n.j) continue;
       k = keyOf(n.key); if (!k) continue;
-      h = Math.max(18, Math.min(hitY, n.dur / G.speed * pps) - 4);
+      h = Math.max(14, n.hold / G.speed * pps - 4);
       if (y > hitY) { h -= y - hitY; y = hitY; if (h < 6) h = 6; }
       g.fillStyle = HAND_COLOR[n.right ? 1 : 0]; g.fillRect(k.x + 3, y - h, k.w - 6, h);
       g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillRect(k.x + 3, y - 4, k.w - 6, 4);
+    }
+    // 누른 노트: 남은 길이만큼 판정선 위에 남아 줄어든다. 일찍 떼면 회색
+    for (i = 0; i < G.holds.length; i++) {
+      n = G.holds[i].n;
+      k = keyOf(n.key); if (!k) continue;
+      y = Math.min(hitY, hitY - (n.t - G.t) / G.speed * pps);
+      var top = hitY - (n.t + n.hold - G.t) / G.speed * pps;
+      if (top >= y) continue;
+      g.fillStyle = G.holds[i].down ? '#5ee08a' : '#59606e';
+      g.fillRect(k.x + 3, Math.max(0, top), k.w - 6, y - Math.max(0, top));
     }
     g.fillStyle = '#ff5a6a'; g.fillRect(0, hitY - 3, W, 3);
 
@@ -371,7 +425,8 @@
       k = keys[i];
       var color = k.black ? '#2b2f36' : '#fff';
       if (due[k.midi] !== undefined) color = HAND_COLOR[due[k.midi]];
-      if (G.lit[k.midi] > now || G.flash[k.midi] > now) color = '#7d9dff';
+      if (pressed[k.midi]) color = '#7d9dff';
+      if (holding[k.midi]) color = '#5ee08a';  // 초록인 동안은 계속 누르기
       g.fillStyle = color;
       g.fillRect(k.x + (k.black ? 0 : 1), hitY, k.w - (k.black ? 0 : 2), k.h - (k.black ? 0 : 2));
       if (!k.black) {
@@ -392,6 +447,7 @@
   }
 
   function finish() {
+    releaseAll();
     G.done = true;
     if (G.mode === 'auto') { quit(); return; }
     var total = G.chart.length, acc, text;
@@ -408,11 +464,13 @@
         try { localStorage.setItem('pianoGameBest', JSON.stringify(all)); } catch (e) {}
       }
     }
+    if (G.early) text += ' · 일찍 뗀 긴 음 ' + G.early + '개';
     $('grade').textContent = acc >= 95 ? 'S' : acc >= 85 ? 'A' : acc >= 70 ? 'B' : acc >= 50 ? 'C' : 'D';
     $('resText').textContent = text;
     $('res').style.display = 'block';
   }
   function quit() {
+    releaseAll();
     if (G && G.raf) window.cancelAnimationFrame(G.raf);
     G = null;
     $('game').style.display = 'none'; $('menu').style.display = ''; $('top').style.display = '';
@@ -420,6 +478,7 @@
   }
   function setPaused(p) {
     if (!G || G.done) return;
+    if (p) releaseAll();
     G.paused = p; $('pause').textContent = p ? '계속하기' : '일시정지';
   }
 
@@ -427,11 +486,19 @@
   cv.addEventListener('touchstart', function (e) {
     e.preventDefault();
     for (var i = 0; i < e.changedTouches.length; i++) {
-      var k = keyAt(e.changedTouches[i].clientX, e.changedTouches[i].clientY);
-      if (k) press(k);
+      var c = e.changedTouches[i], k = keyAt(c.clientX, c.clientY);
+      if (k) press(k, 't' + c.identifier);
     }
   }, false);
-  cv.addEventListener('mousedown', function (e) { var k = keyAt(e.clientX, e.clientY); if (k) press(k); }, false);
+  function touchDone(e) {
+    e.preventDefault();
+    for (var i = 0; i < e.changedTouches.length; i++) release('t' + e.changedTouches[i].identifier);
+  }
+  cv.addEventListener('touchend', touchDone, false);
+  cv.addEventListener('touchcancel', touchDone, false);
+  cv.addEventListener('mousedown', function (e) { var k = keyAt(e.clientX, e.clientY); if (k) press(k, 'mouse'); }, false);
+  window.addEventListener('mouseup', function () { release('mouse'); }, false);
+  window.addEventListener('blur', releaseAll, false);
   $('game').addEventListener('touchmove', function (e) { e.preventDefault(); }, false);
   $('start').onclick = start;
   $('again').onclick = function () { quit(); start(); };
