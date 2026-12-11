@@ -47,6 +47,19 @@
    체크박스를 자동으로 붙여줌), `vfx.js`(파티클/흔들림/플래시 — 규칙 4 참고,
    이벤트 기반 DOM 게임 전용).
 
+## 홈 화면 앱(전체화면)과 피아노 게임에서 지킬 것
+
+- **홈 화면 앱에서는 다른 페이지로 이동하면 Safari로 튕기고, 저장 공간도 Safari와
+  따로다.** 전체화면에서 써야 하는 기능(로그인, 곡 받기 등)은 같은 페이지 안에 두고,
+  `window.navigator.standalone`일 때는 다른 페이지 링크를 숨긴다.
+- `body`에 `user-select:none`을 준 페이지는 입력칸에 `user-select:text`를 다시 줘야
+  하고, `touchmove`를 막는 화면에서는 재생바(`input[type=range]`)를 예외로 둔다.
+- 게임처럼 음을 많이 내는 곳의 자동 연주는 `SFX.playMelody`를 쓴다. `liveNoteOn`은
+  30초짜리 음을 예약해 노드가 한동안 남으므로, 손을 뗄 때 끊어야 하는 건반에만 쓴다.
+- Firebase는 SDK 없이 REST로 부른다. 백업은 `ipadAppsBackup`, 피아노 곡은
+  `ipadAppsSongs`. 데이터베이스 규칙이 소유자 계정만 허용하므로 새 경로를 추가하면
+  규칙에도 같은 조건으로 추가해야 한다.
+
 ## Git / GitHub 작업 방식
 
 - **개인 저장소라 PR 없이 `main`에 바로 커밋·push한다.** 브랜치 따로 안 파고,
