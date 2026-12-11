@@ -1,5 +1,5 @@
 CACHE MANIFEST
-# v187 2026-12-04
+# v188 2026-12-11
 
 version.js?v=1
 emoji.js?v=16
@@ -41,6 +41,7 @@ tetris2p.html
 balldraw.html
 bubble.html
 piano.html
+pianogame.html
 breakout.html
 rushhour.html
 rushhour-levels.txt?v=2

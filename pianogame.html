@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="ko" manifest="app.appcache">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>피아노 게임</title>
+<link rel="stylesheet" href="style.css?v=16">
+<style>
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .card { background: #fff; border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+  .card h3 { margin: 0 0 6px; font-size: 14px; color: #888; }
+  .opt { display: inline-block; font-size: 16px; padding: 10px 14px; margin: 3px; border: 2px solid #d5d9e0; border-radius: 10px; background: #fff; color: #222; }
+  .opt.on { border-color: #2f6fed; background: #2f6fed; color: #fff; }
+  #start { display: block; width: 100%; font-size: 22px; padding: 16px; margin: 0 0 10px; }
+  #info { font-size: 14px; color: #666; margin-bottom: 8px; }
+  #game { display: none; position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: #161a22; }
+  #cv { display: block; }
+  .hud { position: absolute; top: 8px; font-size: 15px; padding: 8px 14px; border: 0; border-radius: 8px; background: #3a414f; color: #fff; }
+  #quit { left: 8px; }
+  #pause { left: 82px; }
+  #res { display: none; position: absolute; left: 50%; top: 20%; width: 320px; margin-left: -160px; background: #fff; border-radius: 16px; padding: 18px; text-align: center; }
+  #res .grade { font-size: 56px; font-weight: bold; color: #2f6fed; }
+  #res p { margin: 6px 0; font-size: 16px; }
+</style>
+</head>
+<body>
+<div class="top" id="top"><a href="piano.html">‹ 피아노</a> 피아노 게임</div>
+<div class="wrap" id="menu">
+  <button class="btn" id="start">시작</button>
+  <div id="info"></div>
+  <div class="card"><h3>곡</h3><div id="songs"></div>
+    <p style="font-size:13px;color:#888;margin:8px 3px 0">곡 추가는 <a href="mymusic.html" style="color:#2f6fed">내 음악</a>에서 해요. 긴 곡은 거기서 "자르기"로 나눠 연습하면 좋아요.</p></div>
+  <div class="card"><h3>모드</h3><div id="modes"></div></div>
+  <div class="card"><h3>치는 손</h3><div id="hands"></div></div>
+  <div class="card"><h3>난이도</h3><div id="diffs"></div></div>
+  <div class="card"><h3>속도</h3><div id="speeds"></div></div>
+  <div class="card"><h3>건반 수(흰 건반)</h3><div id="keycounts"></div></div>
+  <div class="card"><h3>반주(내가 안 치는 음)</h3><div id="backs"></div></div>
+</div>
+<div id="game">
+  <canvas id="cv"></canvas>
+  <button class="hud" id="quit">나가기</button>
+  <button class="hud" id="pause">일시정지</button>
+  <div id="res">
+    <div class="grade" id="grade"></div>
+    <p id="resText"></p>
+    <button class="btn" id="again">다시</button>
+    <button class="btn gray" id="tomenu">메뉴</button>
+  </div>
+</div>
+<script src="sound.js?v=54"></script>
+<script src="vendor/webaudiofont/WebAudioFontPlayer.js?v=1"></script>
+<script>
+(function () {
+  function $(i) { return document.getElementById(i); }
+  function clock() { return (window.performance && performance.now) ? performance.now() : new Date().getTime(); }
+
+  // ---------- 설정 ----------
+  var cfg = { song: 'star', mode: 'play', hand: 'r', diff: 'easy', speed: 0.75, keys: 0, back: 1 };
+  try {
+    var saved = JSON.parse(localStorage.getItem('pianoGameCfg') || '{}'), ck;
+    for (ck in cfg) if (cfg.hasOwnProperty(ck) && saved[ck] !== undefined) cfg[ck] = saved[ck];
+  } catch (e) {}
+  function saveCfg() { try { localStorage.setItem('pianoGameCfg', JSON.stringify(cfg)); } catch (e) {} }
+
+  // ---------- 곡 목록 ----------
+  // 곡은 모두 {t(초), midi, dur(초), trk} 목록으로 바꿔서 다룬다.
+  function starSong() {
+    var mel = [60,60,67,67,69,69,67, 65,65,64,64,62,62,60, 67,67,65,65,64,64,62, 67,67,65,65,64,64,62, 60,60,67,67,69,69,67, 65,65,64,64,62,62,60];
+    var bass = [48,52,53,48, 50,48,43,48, 48,53,48,43, 48,53,48,43, 48,52,53,48, 50,48,43,48];
+    var out = [], t = 0, i, last;
+    for (i = 0; i < mel.length; i++) {
+      last = i % 7 === 6;
+      out.push({ t: t, midi: mel[i], dur: last ? 1.1 : 0.55, trk: 0 });
+      t += last ? 1.2 : 0.6;
+    }
+    for (i = 0; i < bass.length; i++) out.push({ t: i * 1.2, midi: bass[i], dur: 1.1, trk: 1 });
+    return out;
+  }
+  var songs = [{ id: 'star', name: '반짝반짝 작은 별', notes: starSong(), hands: false }];
+  function addStored(key, prefix, convert) {
+    var list = [], i, c;
+    try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
+    for (i = 0; i < list.length; i++) {
+      try {
+        c = convert(JSON.parse(list[i].text));
+        if (c.notes.length) songs.push({ id: prefix + list[i].id, name: list[i].name, notes: c.notes, hands: c.hands });
+      } catch (e2) {}
+    }
+  }
+  // "내 음악": {bpm, notes:[[박, 음, 길이(박), 파트]], tn}
+  addStored('mymusic-list-v1', 'm', function (o) {
+    var sp = 60 / (o.bpm || 120), out = [], i, n;
+    for (i = 0; i < o.notes.length; i++) {
+      n = o.notes[i];
+      out.push({ t: n[0] * sp, midi: n[1], dur: n[2] * sp, trk: n[3] });
+    }
+    // 파트 이름이 "오른손/왼손"인 곡(오디오 변환기 결과)은 그 정보를 그대로 쓴다
+    return { notes: out, hands: !!(o.tn && o.tn['0'] === '오른손') };
+  });
+  // 피아노에서 녹음한 멜로디: {notes:[{t, midi, dur}]}
+  addStored('piano-list-v1', 'p', function (o) {
+    var out = [], i, n;
+    for (i = 0; i < o.notes.length; i++) { n = o.notes[i]; out.push({ t: n.t, midi: n.midi, dur: n.dur }); }
+    return { notes: out, hands: false };
+  });
+  function curSong() {
+    for (var i = 0; i < songs.length; i++) if (songs[i].id === cfg.song) return songs[i];
+    return songs[0];
+  }
+
+  // ---------- 건반 위치 ----------
+  var WHITE_OF = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6];  // 반음 -> 옥타브 안의 흰 건반 번호(검은 건반은 왼쪽 흰 건반)
+  var SEMI = [0, 2, 4, 5, 7, 9, 11];
+  var NAMES = ['도', '레', '미', '파', '솔', '라', '시'];
+  function isBlack(m) { var s = m % 12; return s === 1 || s === 3 || s === 6 || s === 8 || s === 10; }
+  function whiteIdx(m) { return Math.floor(m / 12) * 7 + WHITE_OF[m % 12]; }
+  function whiteMidi(w) { return Math.floor(w / 7) * 12 + SEMI[w % 7]; }
+  function inWindow(m, w0, n) {
+    var w = whiteIdx(m);
+    return w >= w0 && w + (isBlack(m) ? 1 : 0) <= w0 + n - 1;
+  }
+
+  // ---------- 채보 ----------
+  var DIFF = { easy: { per: 1, gap: 0.4 }, normal: { per: 1, gap: 0.18 }, full: { per: 4, gap: 0 } };
+  function byTime(a, b) { return a.t - b.t || a.midi - b.midi; }
+  // 곡에서 "내가 칠 음(chart)"과 "자동으로 나는 음(back)"을 나누고 건반 범위를 정한다
+  function makeChart(song, hand, diffId, keyCount) {
+    var d = DIFF[diffId] || DIFF.easy, all = [], i, n;
+    for (i = 0; i < song.notes.length; i++) {
+      n = song.notes[i];
+      all.push({ t: n.t, midi: n.midi, dur: n.dur, right: song.hands ? n.trk === 0 : n.midi >= 60, mine: false });
+    }
+    all.sort(byTime);
+    var hands = hand === 'both' ? [true, false] : [hand === 'r'], h;
+    for (h = 0; h < hands.length; h++) pick(all, hands[h], d);
+    var chart = [], back = [];
+    for (i = 0; i < all.length; i++) (all[i].mine ? chart : back).push(all[i]);
+
+    chart.sort(byTime);
+
+    // 건반 범위: 칠 음이 옥타브 이동 없이 가장 많이 들어오는 위치
+    var lo = 999, hi = 0, w;
+    for (i = 0; i < chart.length; i++) {
+      w = whiteIdx(chart[i].midi);
+      if (w < lo) lo = w;
+      if (w + (isBlack(chart[i].midi) ? 1 : 0) > hi) hi = w + (isBlack(chart[i].midi) ? 1 : 0);
+    }
+    if (!chart.length) { lo = whiteIdx(60); hi = lo + 7; }
+    var count = keyCount || Math.max(8, Math.min(hand === 'both' ? 22 : 15, hi - lo + 1));  // 양손은 음역이 넓어서 더 넓게
+    var best = lo, bestScore = -1, s, score, mid = (lo + hi - count + 1) / 2;
+    for (s = lo - count; s <= hi; s++) {
+      score = 0;
+      for (i = 0; i < chart.length; i++) if (inWindow(chart[i].midi, s, count)) score++;
+      if (score > bestScore || (score === bestScore && Math.abs(s - mid) < Math.abs(best - mid))) { bestScore = score; best = s; }
+    }
+    // 범위 밖의 음은 옥타브를 옮겨서 건반에 올린다(소리는 원래 음). 같은 건반에 겹치면 반주로 돌린다
+    var out = [], lastAt = {}, key, lowest = whiteMidi(best);
+    for (i = 0; i < chart.length; i++) {
+      n = chart[i]; key = n.midi;
+      while (!inWindow(key, best, count)) key += key < lowest ? 12 : -12;
+      if (lastAt[key] !== undefined && n.t - lastAt[key] < 0.1) { n.mine = false; back.push(n); continue; }
+      lastAt[key] = n.t; n.key = key; n.j = 0; out.push(n);
+    }
+    back.sort(byTime);
+    return { chart: out, back: back, w0: best, count: count, folded: chart.length - bestScore };
+  }
+  // 한 손의 음을 같은 시각끼리 묶어, 난이도만큼만 "칠 음"으로 표시한다
+  function pick(all, right, d) {
+    var mine = [], i, j, k, group, last = -99;
+    for (i = 0; i < all.length; i++) if (all[i].right === right) mine.push(all[i]);
+    for (i = 0; i < mine.length; i = j) {
+      for (j = i + 1; j < mine.length && mine[j].t - mine[i].t < 0.05; j++) {}
+      if (mine[i].t - last < d.gap - 0.001) continue;
+      group = mine.slice(i, j);
+      group.sort(function (a, b) { return right ? b.midi - a.midi : a.midi - b.midi; });  // 오른손은 높은 음, 왼손은 낮은 음 우선
+      for (k = 0; k < group.length && k < d.per; k++) { group[k].mine = true; group[k].t = mine[i].t; }
+      last = mine[i].t;
+    }
+  }
+
+  // ---------- 메뉴 ----------
+  function buttons(boxId, items, current, onPick) {
+    var box = $(boxId); box.innerHTML = '';
+    for (var i = 0; i < items.length; i++) (function (it) {
+      var b = document.createElement('button');
+      b.className = 'opt' + (it[0] === current ? ' on' : '');
+      b.textContent = it[1];
+      b.onclick = function () { onPick(it[0]); saveCfg(); drawMenu(); };
+      box.appendChild(b);
+    })(items[i]);
+  }
+  function bestKey() { return [curSong().id, cfg.hand, cfg.diff, cfg.speed].join('|'); }
+  function bests() { try { return JSON.parse(localStorage.getItem('pianoGameBest') || '{}'); } catch (e) { return {}; } }
+  function drawMenu() {
+    var list = [], i;
+    for (i = 0; i < songs.length; i++) list.push([songs[i].id, songs[i].name]);
+    buttons('songs', list, curSong().id, function (v) { cfg.song = v; });
+    buttons('modes', [['wait', '연습 (맞게 누를 때까지 기다림)'], ['play', '게임 (박자 맞추기)'], ['auto', '듣기 (자동 연주)']], cfg.mode, function (v) { cfg.mode = v; });
+    buttons('hands', [['r', '오른손'], ['l', '왼손'], ['both', '양손']], cfg.hand, function (v) { cfg.hand = v; });
+    buttons('diffs', [['easy', '쉬움'], ['normal', '보통'], ['full', '원곡 그대로']], cfg.diff, function (v) { cfg.diff = v; });
+    buttons('speeds', [[0.5, '0.5배'], [0.75, '0.75배'], [1, '1배']], cfg.speed, function (v) { cfg.speed = v; });
+    buttons('keycounts', [[0, '자동'], [8, '8'], [12, '12'], [15, '15'], [22, '22']], cfg.keys, function (v) { cfg.keys = v; });
+    buttons('backs', [[1, '켜기'], [0, '끄기']], cfg.back, function (v) { cfg.back = v; });
+    var c = makeChart(curSong(), cfg.hand, cfg.diff, cfg.keys), best = bests()[bestKey()];
+    $('info').textContent = '칠 음 ' + c.chart.length + '개 · 흰 건반 ' + c.count + '개' +
+      (c.folded ? ' · ' + c.folded + '개는 옥타브를 옮겨 표시' : '') +
+      (best !== undefined ? ' · 최고 정확도 ' + best + '%' : '') + ' · 가로 화면 추천';
+    $('start').disabled = !c.chart.length;
+    $('start').textContent = c.chart.length ? '시작' : '이 손으로 칠 음이 없어요';
+  }
+
+  // ---------- 게임 ----------
+  var cv = $('cv'), g = cv.getContext('2d');
+  var G = null, W = 0, H = 0, keyW = 0, hitY = 0, keys = [];
+  var LOOK = 2.4;           // 노트가 화면 위에서 건반까지 내려오는 시간(초)
+  var PERFECT = 0.1, GOOD = 0.25;
+  var HAND_COLOR = ['#ffb13d', '#43c6ff'];  // 왼손, 오른손
+
+  function layout() {
+    if (!G) return;
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = W; cv.height = H;
+    keyW = W / G.count;
+    hitY = H - Math.round(Math.max(150, H * 0.36));
+    keys = [];
+    var i, w, m, kh = H - hitY;
+    for (i = 0; i < G.count; i++) {
+      w = G.w0 + i;
+      keys.push({ midi: whiteMidi(w), x: i * keyW, w: keyW, h: kh, black: false, name: NAMES[w % 7] });
+    }
+    for (i = 0; i < G.count - 1; i++) {
+      m = whiteMidi(G.w0 + i) + 1;
+      if (isBlack(m)) keys.push({ midi: m, x: (i + 1) * keyW - keyW * 0.31, w: keyW * 0.62, h: kh * 0.6, black: true });
+    }
+  }
+  window.addEventListener('resize', function () { layout(); if (G) draw(); }, false);
+  window.addEventListener('orientationchange', function () { setTimeout(function () { layout(); if (G) draw(); }, 300); }, false);
+
+  function keyOf(midi) { for (var i = 0; i < keys.length; i++) if (keys[i].midi === midi) return keys[i]; return null; }
+  function keyAt(x, y) {
+    var i, k;
+    if (y < hitY) return null;
+    for (i = keys.length - 1; i >= 0; i--) {  // 검은 건반이 뒤에 있으므로 먼저 검사됨
+      k = keys[i];
+      if (x >= k.x && x < k.x + k.w && y < hitY + k.h) return k;
+    }
+    return null;
+  }
+
+  // 음 하나를 정해진 길이로 낸다. t를 -0.03으로 주면 playMelody의 준비 시간(0.03초) 없이 바로 난다
+  function sound(midi, dur) {
+    SFX.playMelody({ instrument: 'piano', notes: [{ t: -0.03, midi: midi, dur: Math.max(0.15, Math.min(3, dur)) }] });
+  }
+
+  function start() {
+    var song = curSong(), c = makeChart(song, cfg.hand, cfg.diff, cfg.keys);
+    if (!c.chart.length) return;
+    var i, end = 0, n;
+    for (i = 0; i < song.notes.length; i++) { n = song.notes[i]; if (n.t + n.dur > end) end = n.t + n.dur; }
+    G = { chart: c.chart, back: c.back, w0: c.w0, count: c.count, mode: cfg.mode, speed: cfg.speed,
+          t: Math.min(c.chart[0].t, c.back.length ? c.back[0].t : c.chart[0].t) - (LOOK + 0.6) * cfg.speed,
+          end: end + 1, ci: 0, bi: 0, last: 0, raf: 0, paused: false, done: false, ready: false, wait: 0,
+          lit: {}, flash: {}, hit: 0, perfect: 0, miss: 0, wrong: 0, combo: 0, maxCombo: 0, msg: '', msgCol: '#fff', msgAt: 0 };
+    $('menu').style.display = 'none'; $('top').style.display = 'none'; $('res').style.display = 'none';
+    $('game').style.display = 'block'; $('pause').textContent = '일시정지';
+    window.scrollTo(0, 0);
+    layout();
+    waitSample(G);
+  }
+  // 피아노 음색을 불러온 뒤 시작(최대 약 15초, 안 되면 기본 소리로)
+  function waitSample(game) {
+    if (G !== game) return;
+    SFX.ensureInstrumentSample('piano');
+    var st = SFX.instrumentSampleStatus('piano');
+    if ((st === 'idle' || st === 'loading') && G.wait < 300) { G.wait++; draw(); setTimeout(function () { waitSample(game); }, 50); return; }
+    G.ready = true; G.last = clock();
+    frame();
+  }
+
+  function frame() {
+    var game = G;
+    if (!game || !game.ready || game.done) return;
+    var now = clock(), dt = Math.min(0.1, (now - game.last) / 1000);
+    game.last = now;
+    if (!game.paused) step(dt);
+    draw();
+    if (game.t > game.end && game.ci >= game.chart.length) { finish(); return; }
+    game.raf = window.requestAnimationFrame(frame);
+  }
+  function step(dt) {
+    var N = G.chart, t = G.t + dt * G.speed, n, B = G.back;
+    while (G.ci < N.length && N[G.ci].j) G.ci++;
+    var blockT = null;
+    if (G.mode === 'wait' && G.ci < N.length && t >= N[G.ci].t) { t = Math.max(G.t, N[G.ci].t); blockT = N[G.ci].t; }
+    G.t = t;
+    if (G.mode === 'auto') {
+      while (G.ci < N.length && N[G.ci].t <= t) {
+        n = N[G.ci]; n.j = 1; sound(n.midi, n.dur / G.speed);
+        G.lit[n.key] = clock() + Math.max(120, n.dur / G.speed * 1000 - 40);
+        G.ci++;
+      }
+    } else if (G.mode === 'play') {
+      while (G.ci < N.length && (N[G.ci].j || N[G.ci].t < t - GOOD * G.speed)) {
+        if (!N[G.ci].j) { N[G.ci].j = 3; G.miss++; G.combo = 0; say('놓침', '#8b93a3'); }
+        G.ci++;
+      }
+    }
+    // 반주: 연습 모드에서 멈춰 있을 때는 같은 박의 반주도 함께 기다린다
+    while (G.bi < B.length && B[G.bi].t <= t && (blockT === null || B[G.bi].t < blockT - 0.04)) {
+      if (cfg.back || G.mode === 'auto') sound(B[G.bi].midi, B[G.bi].dur / G.speed);
+      G.bi++;
+    }
+  }
+  function say(text, color) { G.msg = text; G.msgCol = color; G.msgAt = clock(); }
+
+  function press(key) {
+    if (!G || !G.ready || G.done || G.paused) return;
+    G.flash[key.midi] = clock() + 180;
+    if (G.mode === 'auto') { sound(key.midi, 0.5); return; }
+    var N = G.chart, i, n, off, best = null, bestOff = 9;
+    for (i = G.ci; i < N.length; i++) {
+      n = N[i]; off = (G.t - n.t) / G.speed;  // 실제 시간(초). + 는 늦음
+      if (off < -GOOD) break;
+      if (n.j || n.key !== key.midi) continue;
+      if (G.mode === 'wait') { best = n; bestOff = 0; break; }
+      if (Math.abs(off) < Math.abs(bestOff)) { best = n; bestOff = off; }
+    }
+    if (!best || (G.mode === 'play' && Math.abs(bestOff) > GOOD)) {
+      sound(key.midi, 0.5); G.wrong++; G.combo = 0;
+      return;
+    }
+    // 연습 모드는 지금 기다리는 박보다 뒤의 음을 미리 누를 수 없다
+    if (G.mode === 'wait' && best.t - N[G.ci].t > 0.04) { sound(key.midi, 0.5); G.wrong++; G.combo = 0; return; }
+    sound(best.midi, best.dur / G.speed);
+    best.j = 1; G.hit++; G.combo++;
+    if (G.combo > G.maxCombo) G.maxCombo = G.combo;
+    if (G.mode === 'wait') say('좋아요', '#5ee08a');
+    else if (Math.abs(bestOff) <= PERFECT) { G.perfect++; say('PERFECT', '#ffe14a'); }
+    else say(bestOff > 0 ? 'GOOD · 느림' : 'GOOD · 빠름', '#5ee08a');
+  }
+
+  function draw() {
+    var i, n, k, now = clock();
+    g.fillStyle = '#161a22'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#2a303c';
+    for (i = 1; i < G.count; i++) g.fillRect(Math.round(i * keyW), 0, 1, hitY);
+
+    // 지금 눌러야 하는 건반
+    var due = {}, N = G.chart;
+    for (i = G.ci; i < N.length && N[i].t - G.t <= 0.12 * G.speed; i++) if (!N[i].j) due[N[i].key] = N[i].right ? 1 : 0;
+
+    // 떨어지는 노트
+    var pps = hitY / LOOK, y, h;
+    for (i = G.ci; i < N.length; i++) {
+      n = N[i];
+      y = hitY - (n.t - G.t) / G.speed * pps;  // 노트의 아래 끝
+      if (y < 0) break;
+      if (n.j) continue;
+      k = keyOf(n.key); if (!k) continue;
+      h = Math.max(18, Math.min(hitY, n.dur / G.speed * pps) - 4);
+      if (y > hitY) { h -= y - hitY; y = hitY; if (h < 6) h = 6; }
+      g.fillStyle = HAND_COLOR[n.right ? 1 : 0]; g.fillRect(k.x + 3, y - h, k.w - 6, h);
+      g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillRect(k.x + 3, y - 4, k.w - 6, 4);
+    }
+    g.fillStyle = '#ff5a6a'; g.fillRect(0, hitY - 3, W, 3);
+
+    // 건반
+    for (i = 0; i < keys.length; i++) {
+      k = keys[i];
+      var color = k.black ? '#2b2f36' : '#fff';
+      if (due[k.midi] !== undefined) color = HAND_COLOR[due[k.midi]];
+      if (G.lit[k.midi] > now || G.flash[k.midi] > now) color = '#7d9dff';
+      g.fillStyle = color;
+      g.fillRect(k.x + (k.black ? 0 : 1), hitY, k.w - (k.black ? 0 : 2), k.h - (k.black ? 0 : 2));
+      if (!k.black) {
+        g.fillStyle = '#9097a3'; g.font = '16px sans-serif'; g.textAlign = 'center';
+        g.fillText(k.name, k.x + k.w / 2, H - 14);
+      }
+    }
+
+    // 상태 표시
+    g.textAlign = 'right'; g.fillStyle = '#fff'; g.font = 'bold 18px sans-serif';
+    g.fillText(G.hit + ' / ' + N.length + (G.combo > 1 ? '   콤보 ' + G.combo : ''), W - 12, 30);
+    var prog = N.length ? Math.max(0, Math.min(1, (G.t - N[0].t) / Math.max(1, G.end - N[0].t))) : 0;
+    g.fillStyle = '#2f6fed'; g.fillRect(0, 0, W * prog, 4);
+    g.textAlign = 'center';
+    if (!G.ready) { g.fillStyle = '#fff'; g.font = '22px sans-serif'; g.fillText('피아노 소리 불러오는 중…', W / 2, hitY / 2); }
+    else if (G.paused) { g.fillStyle = '#fff'; g.font = '28px sans-serif'; g.fillText('일시정지', W / 2, hitY / 2); }
+    else if (now - G.msgAt < 500) { g.fillStyle = G.msgCol; g.font = 'bold 28px sans-serif'; g.fillText(G.msg, W / 2, hitY * 0.35); }
+  }
+
+  function finish() {
+    G.done = true;
+    if (G.mode === 'auto') { quit(); return; }
+    var total = G.chart.length, acc, text;
+    if (G.mode === 'wait') {
+      acc = Math.round(G.hit / Math.max(1, G.hit + G.wrong) * 100);
+      text = '누른 정확도 ' + acc + '% · 틀린 건반 ' + G.wrong + '번';
+    } else {
+      // 빈 곳을 마구 누르면 감점
+      acc = Math.round((G.perfect + (G.hit - G.perfect) * 0.7) / Math.max(1, total + G.wrong) * 100);
+      text = '정확도 ' + acc + '% · PERFECT ' + G.perfect + ' · GOOD ' + (G.hit - G.perfect) + ' · 놓침 ' + G.miss + ' · 헛누름 ' + G.wrong + ' · 최대 콤보 ' + G.maxCombo;
+      var all = bests(), key = bestKey();
+      if (all[key] === undefined || acc > all[key]) {
+        all[key] = acc; text += ' · 최고 기록!';
+        try { localStorage.setItem('pianoGameBest', JSON.stringify(all)); } catch (e) {}
+      }
+    }
+    $('grade').textContent = acc >= 95 ? 'S' : acc >= 85 ? 'A' : acc >= 70 ? 'B' : acc >= 50 ? 'C' : 'D';
+    $('resText').textContent = text;
+    $('res').style.display = 'block';
+  }
+  function quit() {
+    if (G && G.raf) window.cancelAnimationFrame(G.raf);
+    G = null;
+    $('game').style.display = 'none'; $('menu').style.display = ''; $('top').style.display = '';
+    drawMenu();
+  }
+  function setPaused(p) {
+    if (!G || G.done) return;
+    G.paused = p; $('pause').textContent = p ? '계속하기' : '일시정지';
+  }
+
+  // 여러 손가락 동시 터치(화음)
+  cv.addEventListener('touchstart', function (e) {
+    e.preventDefault();
+    for (var i = 0; i < e.changedTouches.length; i++) {
+      var k = keyAt(e.changedTouches[i].clientX, e.changedTouches[i].clientY);
+      if (k) press(k);
+    }
+  }, false);
+  cv.addEventListener('mousedown', function (e) { var k = keyAt(e.clientX, e.clientY); if (k) press(k); }, false);
+  $('game').addEventListener('touchmove', function (e) { e.preventDefault(); }, false);
+  $('start').onclick = start;
+  $('again').onclick = function () { quit(); start(); };
+  $('tomenu').onclick = quit;
+  $('quit').onclick = quit;
+  $('pause').onclick = function () { if (G) setPaused(!G.paused); };
+  document.addEventListener('visibilitychange', function () { if (document.hidden) setPaused(true); }, false);
+
+  drawMenu();
+  window.PG = { songs: songs, cfg: cfg, makeChart: makeChart, state: function () { return G; }, keys: function () { return keys; } };
+})();
+</script>
+</body>
+</html>
