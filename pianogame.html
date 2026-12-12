@@ -57,6 +57,8 @@
   <div class="card"><h3>반주 (내가 안 치는 음을 컴퓨터가 연주)</h3><div id="backs"></div></div>
   <div class="card"><h3>페달 (원곡에서 페달을 밟은 만큼 이어지게)</h3><div id="pedals"></div>
     <p style="font-size:13px;color:#888;margin:4px 3px 0">페달 정보가 있는 곡에만 적용되고, 그 곡에서는 아래 "울림 길이" 대신 원곡의 페달을 따라요. 예전에 받은 곡은 다시 받아 주세요.</p></div>
+  <div class="card"><h3>싱크 (블루투스처럼 소리가 늦게 들릴 때)</h3><div id="syncs"></div>
+    <p style="font-size:13px;color:#888;margin:4px 3px 0">값을 올리면 반주·자동 연주 소리를 그만큼 먼저 내서 화면과 맞춰요. 내가 친 건반 소리는 당길 수 없어요. 연습 모드에는 적용되지 않아요.</p></div>
   <div class="card"><h3>여운 (피아노 에코)</h3><div id="echoes"></div>
     <div class="slr">울림 길이 <input type="range" id="ringSl" min="0" max="5" step="0.1"> <span id="ringVal"></span></div>
     <div class="slr">공간 울림 <input type="range" id="wetSl" min="0" max="1" step="0.05"> <span id="wetVal"></span></div>
@@ -99,7 +101,7 @@
   function clock() { return (window.performance && performance.now) ? performance.now() : new Date().getTime(); }
 
   // ---------- 설정 ----------
-  var cfg = { song: 'star', mode: 'play', hand: 'r', diff: 'easy', speed: 0.75, keys: 0, back: 1, ring: 1.8, wet: 0.3, pedal: 0 };
+  var cfg = { song: 'star', mode: 'play', hand: 'r', diff: 'easy', speed: 0.75, keys: 0, back: 1, ring: 1.8, wet: 0.3, pedal: 0, sync: 0 };
   try {
     var saved = JSON.parse(localStorage.getItem('pianoGameCfg') || '{}'), ck;
     for (ck in cfg) if (cfg.hasOwnProperty(ck) && saved[ck] !== undefined) cfg[ck] = saved[ck];
@@ -272,6 +274,17 @@
     applyEcho();
     SFX.playMelody({ instrument: 'piano', notes: [{ t: 0, midi: 60, dur: 0.5 }, { t: 0.5, midi: 64, dur: 0.5 }, { t: 1, midi: 67, dur: 0.5 }, { t: 1.5, midi: 72, dur: 1 }] });
   };
+  // 싱크: [-50] [-10] 현재값 [+10] [+50]. 현재값을 누르면 0
+  function drawSync() {
+    var box = $('syncs'); box.innerHTML = '';
+    [-50, -10, 0, 10, 50].forEach(function (d) {
+      var b = document.createElement('button');
+      b.className = 'opt' + (d ? '' : ' on');
+      b.textContent = d ? (d > 0 ? '+' : '') + d : (cfg.sync > 0 ? '+' : '') + cfg.sync + ' ms';
+      b.onclick = function () { cfg.sync = d ? Math.max(-300, Math.min(800, cfg.sync + d)) : 0; saveCfg(); drawMenu(); };
+      box.appendChild(b);
+    });
+  }
   function bestKey() { return [curSong().id, cfg.hand, cfg.diff, cfg.speed, introOf(curSong().name)].join('|'); }
   function bests() { try { return JSON.parse(localStorage.getItem('pianoGameBest') || '{}'); } catch (e) { return {}; } }
   function drawMenu() {
@@ -285,6 +298,7 @@
     buttons('keycounts', [[0, '자동'], [8, '8'], [12, '12'], [15, '15'], [22, '22']], cfg.keys, function (v) { cfg.keys = v; });
     buttons('backs', [[1, '켜기'], [0, '끄기']], cfg.back, function (v) { cfg.back = v; });
     buttons('pedals', [[0, '끄기'], [1, '켜기']], cfg.pedal, function (v) { cfg.pedal = v; });
+    drawSync();
     var ek = echoPreset(), el = [], ei;
     for (ei = 0; ei < ECHOES.length; ei++) el.push([ei, ECHOES[ei][0]]);
     buttons('echoes', el, ek, function (v) { cfg.ring = ECHOES[v][1]; cfg.wet = ECHOES[v][2]; applyEcho(); });
@@ -354,7 +368,7 @@
   function realPedal() { return !!(cfg.pedal && G && G.pedalSong); }
   function sound(n) {
     var dur = (cfg.pedal && n.ring ? n.ring : n.dur) / G.speed;
-    SFX.playMelody({ instrument: 'piano', ring: realPedal() ? 0.15 : null, notes: [{ t: -0.03, midi: n.midi, dur: Math.max(0.15, Math.min(cfg.pedal ? 6 : 3, dur)), v: n.v }] });
+    SFX.playMelody({ instrument: 'piano', at: n.t, ring: realPedal() ? 0.15 : null, notes: [{ t: -0.03, midi: n.midi, dur: Math.max(0.15, Math.min(cfg.pedal ? 6 : 3, dur)), v: n.v }] });
   }
 
   function start(mode, at) {
@@ -365,7 +379,7 @@
     for (i = 0; i < song.notes.length; i++) { n = song.notes[i]; if (n.t + n.dur > end) end = n.t + n.dur; }
     G = { pedalSong: song.notes.some(function (x) { return x.ring > 0; }), name: song.name, from: from, chart: c.chart, back: c.back, w0: c.w0, count: c.count, mode: mode, speed: cfg.speed,
           t: Math.min(c.chart[0].t, c.back.length ? c.back[0].t : c.chart[0].t) - (LOOK + 0.6) * cfg.speed,
-          end: end + 1, ci: 0, bi: 0, last: 0, raf: 0, paused: false, done: false, ready: false, wait: 0,
+          end: end + 1, ci: 0, bi: 0, si: 0, last: 0, raf: 0, paused: false, done: false, ready: false, wait: 0,
           holds: [], touch: {}, early: 0, hit: 0, perfect: 0, miss: 0, wrong: 0, combo: 0, maxCombo: 0, msg: '', msgCol: '#fff', msgAt: 0 };
     $('menu').style.display = 'none'; $('top').style.display = 'none'; $('res').style.display = 'none';
     $('game').style.display = 'block'; $('pause').textContent = '일시정지';
@@ -407,7 +421,7 @@
     G.t = t;
     if (G.mode === 'auto') {
       while (G.ci < N.length && N[G.ci].t <= t) {
-        n = N[G.ci]; n.j = 1; sound(n);
+        n = N[G.ci]; n.j = 1;
         G.holds.push({ n: n, down: true });
         G.ci++;
       }
@@ -417,8 +431,11 @@
         G.ci++;
       }
     }
+    // 소리는 화면 위치보다 싱크만큼 먼저 낸다(늦게 들리는 만큼). 연습 모드는 기다리는 방식이라 필요 없다
+    var heard = t + (G.mode === 'wait' ? 0 : cfg.sync / 1000 * G.speed);
+    if (G.mode === 'auto') while (G.si < N.length && N[G.si].t <= heard) sound(N[G.si++]);
     // 반주: 연습 모드에서 멈춰 있을 때는 같은 박의 반주도 함께 기다린다
-    while (G.bi < B.length && B[G.bi].t <= t && (blockT === null || B[G.bi].t < blockT - 0.04)) {
+    while (G.bi < B.length && B[G.bi].t <= heard && (blockT === null || B[G.bi].t < blockT - 0.04)) {
       if (cfg.back || G.mode === 'auto' || B[G.bi].intro) sound(B[G.bi]);
       G.bi++;
     }
@@ -435,7 +452,8 @@
   function seekTo(sec) {
     var i;
     releaseAll();
-    G.t = sec; G.holds = []; G.ci = 0; G.bi = 0;
+    G.t = sec; G.holds = []; G.ci = 0; G.bi = 0; G.si = 0;
+    while (G.si < G.chart.length && G.chart[G.si].t < sec - 0.01) G.si++;
     for (i = 0; i < G.chart.length; i++) G.chart[i].j = G.chart[i].t < sec - 0.01 ? 1 : 0;
     while (G.bi < G.back.length && G.back[G.bi].t < sec - 0.01) G.bi++;
     $('seek').value = sec; showPos(sec);

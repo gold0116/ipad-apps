@@ -3,6 +3,6 @@
 // - 그 외 자잘한 업데이트(버그 수정, 레벨 추가, 작은 기능): 마지막 숫자를
 //   0.x.1, 0.x.2 처럼 올림
 // 정식 릴리즈 개념이 없는 개인 저장소라 1.0은 없음 — 계속 0.x(.y)로만 올라감.
-window.APP_VERSION = '0.13.33';
-window.APP_VERSION_NOTE = '피아노·리듬 게임 — 곡의 세기를 반영, 페달 옵션 추가';
+window.APP_VERSION = '0.13.34';
+window.APP_VERSION_NOTE = '피아노 게임 — 싱크 보정 추가(블루투스처럼 소리가 늦게 들릴 때)';
 window.APP_VERSION_DATE = '2026-12-12';
