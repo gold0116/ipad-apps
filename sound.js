@@ -316,7 +316,47 @@
       }
     } catch (e) { try { bus.connect(ctx.destination); } catch (e2) {} }
     instBusNode = bus;
+    applyResonance();
     return bus;
+  }
+
+  // ---- 여운(피아노 에코) ----
+  // ring: 음이 끝난 뒤에도 소리가 이어지는 시간(초, 댐퍼 페달을 밟은 효과),
+  // wet : 리버브(공간 울림) 양 0~1, decay: 리버브가 잦아드는 시간(초).
+  // 리버브는 지수로 줄어드는 잡음으로 만든 임펄스 응답을 ConvolverNode에 넣어 만든다.
+  var reso = { ring: 0, wet: 0, decay: 1.8 };
+  var convNode = null, wetNode = null, convDecay = 0;
+  function makeImpulse(sec) {
+    var rate = ctx.sampleRate, len = Math.max(1, Math.floor(rate * sec)), buf = ctx.createBuffer(2, len, rate), c, d, i;
+    for (c = 0; c < 2; c++) {
+      d = buf.getChannelData(c);
+      for (i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+    }
+    return buf;
+  }
+  function applyResonance() {
+    if (!ctx || !instBusNode || !ctx.createConvolver) return;
+    try {
+      if (reso.wet <= 0) { if (wetNode) wetNode.gain.value = 0; return; }
+      if (!convNode) {
+        convNode = ctx.createConvolver();
+        wetNode = ctx.createGain ? ctx.createGain() : ctx.createGainNode();
+        wetNode.gain.value = 0;
+        instBusNode.connect(convNode); convNode.connect(wetNode);
+        // 압축기 앞에 합류시키면 좋지만 compressor 노드를 따로 들고 있지 않아 destination으로 직접 보낸다
+        wetNode.connect(ctx.destination);
+      }
+      if (Math.abs(convDecay - reso.decay) > 0.05) { convNode.buffer = makeImpulse(reso.decay); convDecay = reso.decay; }
+      wetNode.gain.value = reso.wet * 0.9;
+    } catch (e) {}
+  }
+  function setResonance(o) {
+    if (o) {
+      if (o.ring != null) reso.ring = Math.max(0, Math.min(6, +o.ring || 0));
+      if (o.wet != null) reso.wet = Math.max(0, Math.min(1, +o.wet || 0));
+      if (o.decay != null) reso.decay = Math.max(0.3, Math.min(4, +o.decay || 1.8));
+    }
+    applyResonance();
   }
   // 배음 여러 개를 한 그룹으로 묶어서 울린다(그룹 전체를 gain 하나로 떼기 쉽게).
   // 건반을 누르고 있는 동안은 Attack→Decay→Sustain까지만 걸어 두고, 실제
@@ -516,8 +556,9 @@
       var env2 = doubling ? wafPlayer.queueWaveTable(ctx, instBus(), preset, ctx.currentTime, midi + 0.12, 30, 0.4) : null;
       return {
         stop: function () {
-          wafRelease(env, 0.12);
-          wafRelease(env2, 0.12);
+          var rel = 0.12 + reso.ring;  // 여운: 뗀 뒤에도 서서히 잦아듦
+          wafRelease(env, rel);
+          wafRelease(env2, rel);
           // 오실레이터 쪽 playNoteEcho와 같은 모양(점점 작아지며 3번 반복)을
           // 샘플 재생으로 그대로 흉내냄
           if (echoOn) {
@@ -628,8 +669,9 @@
     wafEnsureInstrument(wafId);
     var preset = wafPresetFor(wafId);
     if (preset) {
-      wafPlayer.queueWaveTable(ctx, instBus(), preset, when, note.midi, note.dur, 0.5 * polyScale);
-      if (obj.doubling) wafPlayer.queueWaveTable(ctx, instBus(), preset, when, note.midi + 0.12, note.dur, 0.35 * polyScale);
+      var ndur = note.dur + (obj.ring != null ? obj.ring : reso.ring);  // 여운: 음이 끝난 뒤에도 이어짐
+      wafPlayer.queueWaveTable(ctx, instBus(), preset, when, note.midi, ndur, 0.5 * polyScale);
+      if (obj.doubling) wafPlayer.queueWaveTable(ctx, instBus(), preset, when, note.midi + 0.12, ndur, 0.35 * polyScale);
       if (obj.echo) {
         var times = 3, gap = 0.09, decay = 0.55;
         for (var k = 1; k < times; k++) {
@@ -970,6 +1012,7 @@
     songStop: function () { wanted = false; halt(); evIdx = 0; loopN = 0; ended = false; loopOn = true; },
     liveNoteOn: liveNoteOn,
     playMelody: playMelody,
+    setResonance: setResonance,
     instruments: function () {
       var out = [], k;
       for (k in INSTRUMENTS) if (INSTRUMENTS.hasOwnProperty(k)) out.push({ id: k, label: INSTRUMENTS[k].label, hq: !!WAF_INSTRUMENTS[k] });
