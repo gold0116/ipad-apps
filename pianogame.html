@@ -55,6 +55,8 @@
   <div class="card"><h3>속도</h3><div id="speeds"></div></div>
   <div class="card"><h3>건반 수(흰 건반)</h3><div id="keycounts"></div></div>
   <div class="card"><h3>반주 (내가 안 치는 음을 컴퓨터가 연주)</h3><div id="backs"></div></div>
+  <div class="card"><h3>페달 (원곡에서 페달을 밟은 만큼 이어지게)</h3><div id="pedals"></div>
+    <p style="font-size:13px;color:#888;margin:4px 3px 0">페달 정보가 있는 곡에만 적용되고, 그 곡에서는 아래 "울림 길이" 대신 원곡의 페달을 따라요. 예전에 받은 곡은 다시 받아 주세요.</p></div>
   <div class="card"><h3>여운 (피아노 에코)</h3><div id="echoes"></div>
     <div class="slr">울림 길이 <input type="range" id="ringSl" min="0" max="5" step="0.1"> <span id="ringVal"></span></div>
     <div class="slr">공간 울림 <input type="range" id="wetSl" min="0" max="1" step="0.05"> <span id="wetVal"></span></div>
@@ -89,7 +91,7 @@
     <button class="btn gray" id="tomenu">메뉴</button>
   </div>
 </div>
-<script src="sound.js?v=55"></script>
+<script src="sound.js?v=56"></script>
 <script src="vendor/webaudiofont/WebAudioFontPlayer.js?v=1"></script>
 <script>
 (function () {
@@ -97,7 +99,7 @@
   function clock() { return (window.performance && performance.now) ? performance.now() : new Date().getTime(); }
 
   // ---------- 설정 ----------
-  var cfg = { song: 'star', mode: 'play', hand: 'r', diff: 'easy', speed: 0.75, keys: 0, back: 1, ring: 1.8, wet: 0.3 };
+  var cfg = { song: 'star', mode: 'play', hand: 'r', diff: 'easy', speed: 0.75, keys: 0, back: 1, ring: 1.8, wet: 0.3, pedal: 0 };
   try {
     var saved = JSON.parse(localStorage.getItem('pianoGameCfg') || '{}'), ck;
     for (ck in cfg) if (cfg.hasOwnProperty(ck) && saved[ck] !== undefined) cfg[ck] = saved[ck];
@@ -132,12 +134,12 @@
   function loadSongs() {
   songs.length = 0;
   songs.push({ id: 'star', name: '반짝반짝 작은 별', notes: starSong(), hands: false });
-  // "내 음악": {bpm, notes:[[박, 음, 길이(박), 파트]], tn}
+  // "내 음악": {bpm, notes:[[박, 음, 길이(박), 파트, 세기, 페달 길이(박)]], tn}  (세기·페달은 없을 수 있다)
   addStored('mymusic-list-v1', 'm', function (o) {
     var sp = 60 / (o.bpm || 120), out = [], i, n;
     for (i = 0; i < o.notes.length; i++) {
       n = o.notes[i];
-      out.push({ t: n[0] * sp, midi: n[1], dur: n[2] * sp, trk: n[3] });
+      out.push({ t: n[0] * sp, midi: n[1], dur: n[2] * sp, trk: n[3], v: n[4], ring: n[5] ? n[5] * sp : 0 });
     }
     // 파트 이름이 "오른손/왼손"인 곡(오디오 변환기 결과)은 그 정보를 그대로 쓴다
     return { notes: out, hands: !!(o.tn && o.tn['0'] === '오른손') };
@@ -187,7 +189,7 @@
     from = from || 0;
     for (i = 0; i < song.notes.length; i++) {
       n = song.notes[i];
-      all.push({ t: n.t, midi: n.midi, dur: n.dur, right: song.hands ? n.trk === 0 : n.midi >= 60, mine: false, intro: n.t < from - 0.01 });
+      all.push({ t: n.t, midi: n.midi, dur: n.dur, v: n.v, ring: n.ring, right: song.hands ? n.trk === 0 : n.midi >= 60, mine: false, intro: n.t < from - 0.01 });
     }
     all.sort(byTime);
     var hands = hand === 'both' ? [true, false] : [hand === 'r'], h;
@@ -282,6 +284,7 @@
     buttons('speeds', [[0.25, '0.25배'], [0.5, '0.5배'], [0.75, '0.75배'], [1, '1배'], [1.25, '1.25배'], [1.5, '1.5배'], [2, '2배']], cfg.speed, function (v) { cfg.speed = v; });
     buttons('keycounts', [[0, '자동'], [8, '8'], [12, '12'], [15, '15'], [22, '22']], cfg.keys, function (v) { cfg.keys = v; });
     buttons('backs', [[1, '켜기'], [0, '끄기']], cfg.back, function (v) { cfg.back = v; });
+    buttons('pedals', [[0, '끄기'], [1, '켜기']], cfg.pedal, function (v) { cfg.pedal = v; });
     var ek = echoPreset(), el = [], ei;
     for (ei = 0; ei < ECHOES.length; ei++) el.push([ei, ECHOES[ei][0]]);
     buttons('echoes', el, ek, function (v) { cfg.ring = ECHOES[v][1]; cfg.wet = ECHOES[v][2]; applyEcho(); });
@@ -347,8 +350,11 @@
   }
 
   // 음 하나를 정해진 길이로 낸다. t를 -0.03으로 주면 playMelody의 준비 시간(0.03초) 없이 바로 난다
-  function sound(midi, dur) {
-    SFX.playMelody({ instrument: 'piano', notes: [{ t: -0.03, midi: midi, dur: Math.max(0.15, Math.min(3, dur)) }] });
+  // 원곡의 페달을 따르는 중이면 "울림 길이"는 쓰지 않는다(겹치면 소리가 뭉개진다)
+  function realPedal() { return !!(cfg.pedal && G && G.pedalSong); }
+  function sound(n) {
+    var dur = (cfg.pedal && n.ring ? n.ring : n.dur) / G.speed;
+    SFX.playMelody({ instrument: 'piano', ring: realPedal() ? 0.15 : null, notes: [{ t: -0.03, midi: n.midi, dur: Math.max(0.15, Math.min(cfg.pedal ? 6 : 3, dur)), v: n.v }] });
   }
 
   function start(mode, at) {
@@ -357,7 +363,7 @@
     if (!c.chart.length) return;
     var i, end = 0, n;
     for (i = 0; i < song.notes.length; i++) { n = song.notes[i]; if (n.t + n.dur > end) end = n.t + n.dur; }
-    G = { name: song.name, from: from, chart: c.chart, back: c.back, w0: c.w0, count: c.count, mode: mode, speed: cfg.speed,
+    G = { pedalSong: song.notes.some(function (x) { return x.ring > 0; }), name: song.name, from: from, chart: c.chart, back: c.back, w0: c.w0, count: c.count, mode: mode, speed: cfg.speed,
           t: Math.min(c.chart[0].t, c.back.length ? c.back[0].t : c.chart[0].t) - (LOOK + 0.6) * cfg.speed,
           end: end + 1, ci: 0, bi: 0, last: 0, raf: 0, paused: false, done: false, ready: false, wait: 0,
           holds: [], touch: {}, early: 0, hit: 0, perfect: 0, miss: 0, wrong: 0, combo: 0, maxCombo: 0, msg: '', msgCol: '#fff', msgAt: 0 };
@@ -401,7 +407,7 @@
     G.t = t;
     if (G.mode === 'auto') {
       while (G.ci < N.length && N[G.ci].t <= t) {
-        n = N[G.ci]; n.j = 1; sound(n.midi, n.dur / G.speed);
+        n = N[G.ci]; n.j = 1; sound(n);
         G.holds.push({ n: n, down: true });
         G.ci++;
       }
@@ -413,7 +419,7 @@
     }
     // 반주: 연습 모드에서 멈춰 있을 때는 같은 박의 반주도 함께 기다린다
     while (G.bi < B.length && B[G.bi].t <= t && (blockT === null || B[G.bi].t < blockT - 0.04)) {
-      if (cfg.back || G.mode === 'auto' || B[G.bi].intro) sound(B[G.bi].midi, B[G.bi].dur / G.speed);
+      if (cfg.back || G.mode === 'auto' || B[G.bi].intro) sound(B[G.bi]);
       G.bi++;
     }
     // 길이가 다 지나간 노트는 치운다
@@ -455,17 +461,30 @@
   function press(key, id) {
     if (!G || !G.ready || G.done || G.paused) return;
     release(id);
+    cutTail(key.midi);
     var n = judge(key.midi);
     var minSec = n ? Math.min(0.3, n.hold / G.speed) : 0.2;
     G.touch[id] = { midi: key.midi, note: n, minUntil: clock() + minSec * 1000,
-                    handle: SFX.liveNoteOn(n ? n.midi : key.midi, 'piano', false, false) };
+                    handle: SFX.liveNoteOn(n ? n.midi : key.midi, 'piano', false, false, n ? n.v : 0) };
     if (n && G.mode !== 'auto') G.holds.push({ n: n, down: true, id: id });
   }
-  function release(id) {
+  // 손을 뗀 뒤에도 아직 울리는 음 (짧게 친 음의 최소 길이, 페달)
+  var tails = {};
+  function cutTail(midi) {
+    var x = tails[midi];
+    if (!x) return;
+    delete tails[midi]; clearTimeout(x.timer); x.handle.stop(realPedal());
+  }
+  function release(id, cut) {
     if (!G || !G.touch[id]) return;
     var p = G.touch[id], wait = p.minUntil - clock(), i, h;
     delete G.touch[id];
-    if (wait > 0) setTimeout(function () { p.handle.stop(); }, wait); else p.handle.stop();
+    // 페달을 켜면 원곡에서 페달이 떼어지는 곳까지 이어진다
+    if (!cut && cfg.pedal && p.note && p.note.ring) wait = Math.max(wait, Math.min(6000, (p.note.t + p.note.ring - G.t) / G.speed * 1000));
+    cutTail(p.midi);
+    var dry = realPedal();
+    if (wait > 0) tails[p.midi] = { handle: p.handle, timer: setTimeout(function () { delete tails[p.midi]; p.handle.stop(dry); }, wait) };
+    else p.handle.stop(dry);
     for (i = 0; i < G.holds.length; i++) {
       h = G.holds[i];
       if (h.id !== id || h.n !== p.note || !h.down) continue;
@@ -478,7 +497,8 @@
   }
   function releaseAll() {
     if (!G) return;
-    for (var id in G.touch) if (G.touch.hasOwnProperty(id)) { G.touch[id].minUntil = 0; release(id); }
+    for (var id in G.touch) if (G.touch.hasOwnProperty(id)) { G.touch[id].minUntil = 0; release(id, true); }
+    for (var midi in tails) if (tails.hasOwnProperty(midi)) cutTail(midi);
   }
   // 누른 건반에 해당하는 노트를 찾아 판정한다. 맞는 노트가 없으면 null
   function judge(midi) {

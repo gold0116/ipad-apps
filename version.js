@@ -3,6 +3,6 @@
 // - 그 외 자잘한 업데이트(버그 수정, 레벨 추가, 작은 기능): 마지막 숫자를
 //   0.x.1, 0.x.2 처럼 올림
 // 정식 릴리즈 개념이 없는 개인 저장소라 1.0은 없음 — 계속 0.x(.y)로만 올라감.
-window.APP_VERSION = '0.13.32';
-window.APP_VERSION_NOTE = '피아노 게임 — 여운(피아노 에코) 옵션: 울림 길이와 공간 울림 조절';
+window.APP_VERSION = '0.13.33';
+window.APP_VERSION_NOTE = '피아노·리듬 게임 — 곡의 세기를 반영, 페달 옵션 추가';
 window.APP_VERSION_DATE = '2026-12-12';

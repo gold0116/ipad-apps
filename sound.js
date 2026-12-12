@@ -80,6 +80,9 @@
   var songs = { a: { ev: EV_A, beats: 48, beat: 0.4, scale: 1 } };
   // 곡 데이터(JSON: {name, bpm, beats, notes:[[박, MIDI음번호, 길이(박)], ...]})를 재생용 이벤트로 바꾼다
   // mix: 'band'(고음=멜로디, 중음=반주, 저음=베이스) / 'flat'(48 이하 저음, 나머지 같은 음량)
+  // MIDI 세기 -> 음량 배율. 90을 보통 세기(1배)로 보고, 너무 작거나 크지 않게 자른다
+  function velGain(v) { return v ? Math.max(0.2, Math.min(1.5, Math.pow(v / 90, 1.7))) : 1; }
+  var pedalOn = false;  // 곡 재생에서 페달 길이를 쓸지 (SFX.setPedal)
   function buildSong(j, mix) {
     var ev = [], i, n, k, notes = j.notes;
     if (!notes || !notes.length || !j.bpm) throw new Error('곡 형식이 아니에요');
@@ -87,7 +90,8 @@
       n = notes[i][1];
       if (mix === 'band') k = n >= 72 ? 'm' : (n <= 50 ? 'b' : 'a');
       else k = n <= 48 ? 'b' : 'm';
-      ev.push({ t: notes[i][0], f: 440 * Math.pow(2, (n - 69) / 12), d: notes[i][2], k: k });
+      // 5번째 = 세기(1~127), 6번째 = 페달을 밟았을 때 울리는 길이(박). 없는 곡은 예전처럼 난다
+      ev.push({ t: notes[i][0], f: 440 * Math.pow(2, (n - 69) / 12), d: notes[i][2], k: k, g: velGain(notes[i][4]), r: notes[i][5] });
     }
     ev.sort(function (a, c) { return a.t - c.t; });
     // 동시에 울리는 음이 많으면 소리가 겹쳐 깨지므로 전체 음량을 낮춘다
@@ -164,16 +168,17 @@
     while (true) {
       var e = EV[evIdx], beat = e.t + loopN * SONG_BEATS;
       var when = lastT + (beat - lastBeat) * bs;
+      var len = pedalOn && e.r ? e.r : e.d;
       if (when > now + 0.4) break;
       if (when < now) when = now + 0.01;
-      if (e.k === 'm') mtone(e.f, e.d * bs * 0.92, 'square', 0.045, when);
-      else if (e.k === 'a') mtone(e.f, e.d * bs * 0.9, 'square', 0.028, when);
-      else mtone(e.f, e.d * bs, 'triangle', 0.09, when);
+      if (e.k === 'm') mtone(e.f, len * bs * 0.92, 'square', 0.045 * e.g, when);
+      else if (e.k === 'a') mtone(e.f, len * bs * 0.9, 'square', 0.028 * e.g, when);
+      else mtone(e.f, len * bs, 'triangle', 0.09 * e.g, when);
       lastT = when; lastBeat = beat;
       evIdx++;
       if (evIdx >= EV.length) {
         if (loopOn) { evIdx = 0; loopN++; }
-        else { ended = true; endAt = when + e.d * bs + 0.4; break; }
+        else { ended = true; endAt = when + len * bs + 0.4; break; }
       }
     }
   }
@@ -545,18 +550,19 @@
   }
   // 건반 하나를 누름 — 악기/더블링/에코 설정에 맞춰 1~2개 화음 그룹을 울리고,
   // 뗄 때 호출할 stop()을 돌려준다(에코가 켜져 있으면 뗄 때 짧은 꼬리를 남김)
-  function liveNoteOn(midi, instrumentId, doubling, echoOn) {
+  function liveNoteOn(midi, instrumentId, doubling, echoOn, velocity) {
+    var g = velGain(velocity);
     var wafId = instrumentId || 'piano';
     wafEnsureInstrument(wafId);
     var preset = wafPresetFor(wafId);
     if (preset) {
-      var env = wafPlayer.queueWaveTable(ctx, instBus(), preset, ctx.currentTime, midi, 30, 0.55);
+      var env = wafPlayer.queueWaveTable(ctx, instBus(), preset, ctx.currentTime, midi, 30, 0.55 * g);
       // 오실레이터 쪽의 "더블링"(살짝 디튠한 음 하나 더)과 같은 느낌을 내려고
       // pitch를 살짝(12센트) 올린 두 번째 성부를 작은 볼륨으로 같이 켠다.
-      var env2 = doubling ? wafPlayer.queueWaveTable(ctx, instBus(), preset, ctx.currentTime, midi + 0.12, 30, 0.4) : null;
+      var env2 = doubling ? wafPlayer.queueWaveTable(ctx, instBus(), preset, ctx.currentTime, midi + 0.12, 30, 0.4 * g) : null;
       return {
-        stop: function () {
-          var rel = 0.12 + reso.ring;  // 여운: 뗀 뒤에도 서서히 잦아듦
+        stop: function (dry) {
+          var rel = dry ? 0.25 : 0.12 + reso.ring;  // 여운: 뗀 뒤에도 서서히 잦아듦
           wafRelease(env, rel);
           wafRelease(env2, rel);
           // 오실레이터 쪽 playNoteEcho와 같은 모양(점점 작아지며 3번 반복)을
@@ -570,7 +576,7 @@
     }
     var inst = INSTRUMENTS[instrumentId] || INSTRUMENTS.piano;
     var m = midi + (inst.octave || 0) * 12, freq = midiToFreq(m);
-    var voice = harmonicChord(freq, inst, 0.16, doubling);
+    var voice = harmonicChord(freq, inst, 0.16 * g, doubling);
     return {
       stop: function () {
         voice.stop();
@@ -665,6 +671,7 @@
   // 음악" 자체는 괜찮은 이유는 그쪽(mtone/schedule)이 0.4초 앞만 내다보며 그때그때
   // 예약해서 한 번에 살아있는 노드 수가 항상 적기 때문 — 그 방식을 여기도 적용.
   function scheduleMelodyNote(obj, note, when, polyScale) {
+    polyScale *= velGain(note.v);
     var wafId = obj.instrument || 'piano';
     wafEnsureInstrument(wafId);
     var preset = wafPresetFor(wafId);
@@ -995,7 +1002,7 @@
       }
       if (FX[name]) FX[name]();
     },
-    version: 54,
+    version: 56,
     // ---- 리듬 게임 / MIDI 미리 듣기용 곡 시계 ----
     now: function () { return ctx ? ctx.currentTime : -1; },
     ready: function () { return !!ctx && (!ctx.state || ctx.state === 'running'); },
@@ -1043,8 +1050,9 @@
     setLoop: function (v) { loopOn = !!v; if (loopOn) ended = false; },
     onMusicEnd: function (cb) { endCb = cb; },
     isPlaying: function () { return playing; },
-    info: function () { return { version: 54, supported: !!AC, started: !!ctx, state: ctx ? (ctx.state || '(없음)') : '(아직 없음)', muted: muted, music: playing, wanted: wanted, musicMuted: musicMuted }; },
+    info: function () { return { version: 56, supported: !!AC, started: !!ctx, state: ctx ? (ctx.state || '(없음)') : '(아직 없음)', muted: muted, music: playing, wanted: wanted, musicMuted: musicMuted }; },
     isMuted: function () { return muted; },
+    setPedal: function (v) { pedalOn = !!v; },
     setMuted: function (v) {
       muted = !!v; try { localStorage.setItem('sfxMuted', muted ? '1' : '0'); } catch (e) {}
       if (muted) halt(); else if (wanted) startMusic(false);
