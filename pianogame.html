@@ -32,10 +32,21 @@
   #cloud { display: none; }
   /* body 의 user-select:none 때문에 iOS 에서 입력칸에 글자가 안 써지는 것을 막는다 */
   #cloud input { -webkit-user-select: text; user-select: text; display: block; width: 100%; font-size: 16px; padding: 10px; margin: 6px 0; border: 1px solid #ccc; border-radius: 10px; }
-  .song { border-top: 1px solid #eee; padding: 8px 0; }
-  .song .nm { font-size: 16px; margin-bottom: 4px; word-break: break-all; }
-  .song .btn { font-size: 15px; padding: 8px 14px; margin: 2px 6px 2px 0; }
-  #cloudMsg { font-size: 15px; margin: 0 0 10px; min-height: 20px; }
+  .song { position: relative; border-top: 1px solid #eee; padding: 10px 112px 10px 36px; min-height: 48px; cursor: pointer; }
+  .song .chk { position: absolute; left: 2px; top: 12px; width: 24px; height: 24px; line-height: 20px; border: 2px solid #b7bcc6; border-radius: 6px; text-align: center; color: #fff; font-size: 16px; }
+  .song.sel .chk { border-color: #2f6fed; background: #2f6fed; }
+  .song .nm { font-size: 16px; word-break: break-all; }
+  .song .sub { font-size: 13px; color: #888; }
+  .song .st { position: absolute; right: 0; top: 14px; font-size: 13px; padding: 4px 10px; border-radius: 8px; }
+  .st.local { background: #fff1d6; color: #8a5800; }
+  .st.cloud { background: #e2edff; color: #1d4fb8; }
+  .st.diff { background: #fde4e4; color: #b42328; }
+  .st.same { background: #e3f4e6; color: #1a7f3c; }
+  #cloudBar { position: -webkit-sticky; position: sticky; bottom: 0; background: #fff; border-top: 2px solid #d5d9e0; padding: 8px 0 4px; }
+  #cloudBar .btn { font-size: 16px; padding: 10px 16px; margin: 2px 6px 2px 0; }
+  .btn:disabled { opacity: .4; }
+  #delAsk { display: none; }
+  #cloudMsg { font-size: 15px; min-height: 20px; margin-bottom: 4px; word-break: break-all; }
 </style>
 </head>
 <body>
@@ -66,7 +77,6 @@
 </div>
 <div class="wrap" id="cloud">
   <button class="btn gray" id="cloudClose">‹ 게임 메뉴</button>
-  <div id="cloudMsg"></div>
   <div class="card">
     <h3>Firebase 로그인</h3>
     <div id="loginBox">
@@ -76,8 +86,17 @@
     </div>
     <div id="loggedBox"><span id="fbWho"></span> <button class="btn gray" id="fbLogout">로그아웃</button></div>
   </div>
-  <div class="card"><h3>클라우드에 있는 곡</h3><button class="btn" id="cloudReload">목록 새로고침</button><div id="cloudList"></div></div>
-  <div class="card"><h3>이 기기에 있는 곡</h3><div id="localList"></div></div>
+  <div class="card"><h3>곡 (이 기기 · 클라우드)</h3>
+    <button class="opt" id="cloudReload">목록 새로고침</button>
+    <button class="opt" id="selAll">모두 선택</button>
+    <div id="songFilter"></div>
+    <div id="songList"></div>
+    <div id="cloudBar">
+      <div id="cloudMsg"></div>
+      <div id="actBox"><button class="btn" id="upSel">올리기</button><button class="btn" id="downSel">받기</button><button class="btn gray" id="delSel">삭제…</button></div>
+      <div id="delAsk"><button class="btn red" id="delLocal">기기에서 삭제</button><button class="btn red" id="delCloud">클라우드에서 삭제</button><button class="btn gray" id="delNo">취소</button></div>
+    </div>
+  </div>
 </div>
 <div id="game">
   <canvas id="cv"></canvas>
@@ -716,115 +735,241 @@
     put('_fbIdTokenExp', String(new Date().getTime() + (parseInt(expiresIn, 10) || 3600) * 1000 - 60000));
     put('_fbRefreshToken', refreshToken);
   }
-  function withToken(cb) {
-    if (!get('_fbRefreshToken')) { msg('먼저 로그인하세요', 'warn'); return; }
+  // fail 을 주면 실패를 화면에 바로 쓰지 않고 넘겨준다(여러 곡을 처리할 때 모아서 알린다)
+  function withToken(cb, fail) {
+    if (!get('_fbRefreshToken')) { if (fail) fail('먼저 로그인하세요'); else msg('먼저 로그인하세요', 'warn'); return; }
     if (get('_fbIdToken') && parseInt(get('_fbIdTokenExp'), 10) > new Date().getTime()) { cb(get('_fbIdToken')); return; }
     request('POST', 'https://securetoken.googleapis.com/v1/token?key=' + FB_API_KEY,
       { grant_type: 'refresh_token', refresh_token: get('_fbRefreshToken') }, function (err, res) {
-        if (err) { msg('로그인을 갱신하지 못했어요: ' + err + ' (계속되면 로그아웃 후 다시 로그인)', 'warn'); return; }
+        if (err) {
+          err = '로그인을 갱신하지 못했어요: ' + err + ' (계속되면 로그아웃 후 다시 로그인)';
+          if (fail) fail(err); else msg(err, 'warn');
+          return;
+        }
         saveToken(res.id_token, res.expires_in, res.refresh_token);
         cb(res.id_token);
       });
   }
-  function db(method, path, body, cb) {
+  function db(method, path, body, cb, fail) {
     withToken(function (token) {
       request(method, FB_URL + path + '.json?auth=' + encodeURIComponent(token), body, function (err, res) {
         if (!err) { cb(res); return; }
-        if (/permission denied/i.test(err)) msg('권한이 없어요. Firebase 데이터베이스 규칙에서 ipadAppsSongs 를 허용해야 해요.', 'warn');
-        else msg('실패: ' + err, 'warn');
+        err = /permission denied/i.test(err) ? '권한이 없어요. Firebase 데이터베이스 규칙에서 ipadAppsSongs 를 허용해야 해요.' : '실패: ' + err;
+        if (fail) fail(err); else msg(err, 'warn');
       });
-    });
+    }, fail);
   }
   // Firebase 키에 못 쓰는 문자(. $ # [ ] /)를 바꾼다. 같은 이름으로 올리면 덮어쓴다
   function cloudKey(name) {
     return 'n' + String(name).replace(/[~.$#\[\]\/\x00-\x1f\x7f]/g, function (c) { return '~' + ('0' + c.charCodeAt(0).toString(16)).slice(-2); });
   }
   function storedList() { try { return JSON.parse(localStorage.getItem(LIST_KEY) || '[]'); } catch (e) { return []; } }
-  function songRow(box, title, actions) {
-    var row = document.createElement('div'), nm = document.createElement('div'), i, b;
-    row.className = 'song'; nm.className = 'nm'; nm.textContent = title; row.appendChild(nm);
-    for (i = 0; i < actions.length; i++) {
-      b = document.createElement('button');
-      b.className = 'btn' + (actions[i][2] ? ' ' + actions[i][2] : '');
-      b.textContent = actions[i][0]; b.onclick = actions[i][1];
-      row.appendChild(b);
-    }
-    box.appendChild(row);
+  function about(s) { return '음 ' + s.count + '개 · ' + Math.round(s.seconds) + '초'; }
+  // 올린 곡과 기기의 곡이 같은지 비교하는 요약값
+  function textHash(t) {
+    var h = 5381, i;
+    for (i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0;
+    return t.length + '-' + h.toString(36);
   }
-  function about(s) { return ' · 음 ' + s.count + '개 · ' + Math.round(s.seconds) + '초'; }
 
-  function renderLocal() {
-    var box = $('localList'), list = storedList(), i;
+  // 기기의 곡과 클라우드의 곡을 이름(cloudKey)으로 짝지어 한 목록으로 보여 준다
+  var cloudIndex = null;  // null: 아직 모름(로그인 전, 불러오는 중)
+  var items = [], picked = {}, filter = 'all', busy = false;
+  var STATUS = [['local', '기기에만'], ['cloud', '클라우드에만'], ['diff', '내용 다름'], ['same', '양쪽 같음']];
+  function statusName(id) { for (var i = 0; i < STATUS.length; i++) if (STATUS[i][0] === id) return STATUS[i][1]; return ''; }
+  function compare(it) {
+    var l = it.local, c = it.cloud;
+    it.why = '';
+    if (!cloudIndex) return '';
+    if (!c) return 'local';
+    if (!l) return 'cloud';
+    // 요약값이 없는 곡(예전에 올린 것)은 음 수와 길이만 비교한다
+    if (c.hash ? c.hash !== textHash(l.text) : c.count !== l.count || Math.round(c.seconds) !== Math.round(l.seconds)) return 'diff';
+    if (c.intro !== undefined && c.intro !== introOf(l.name)) { it.why = ' · 간주 설정이 달라요'; return 'diff'; }
+    return 'same';
+  }
+  function buildItems() {
+    var list = storedList(), map = {}, i, key, it;
+    items = [];
+    function item(k, name) {
+      if (!map.hasOwnProperty(k)) { map[k] = { key: k, name: name, local: null, cloud: null }; items.push(map[k]); }
+      return map[k];
+    }
+    for (i = 0; i < list.length; i++) item(cloudKey(list[i].name), String(list[i].name)).local = list[i];
+    for (key in cloudIndex) if (cloudIndex.hasOwnProperty(key)) {
+      it = item(key, String(cloudIndex[key].name));
+      it.cloud = cloudIndex[key];
+    }
+    items.sort(function (a, b) { return a.name.localeCompare(b.name); });
+    for (i = 0; i < items.length; i++) items[i].status = compare(items[i]);
+  }
+  function shown() { return items.filter(function (it) { return filter === 'all' || it.status === filter; }); }
+  function selected() { return shown().filter(function (it) { return picked[it.key]; }); }
+  function element(tag, cls, text) {
+    var e = document.createElement(tag);
+    e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function renderSongs() {
+    buildItems();
+    if (!cloudIndex) filter = 'all';
+    var fbox = $('songFilter'), box = $('songList'), view, i;
+    fbox.innerHTML = '';
+    if (cloudIndex) [['all', '전체']].concat(STATUS).forEach(function (f) {
+      var n = f[0] === 'all' ? items.length : items.filter(function (it) { return it.status === f[0]; }).length;
+      var b = element('button', 'opt' + (f[0] === filter ? ' on' : ''), f[1] + ' ' + n);
+      b.onclick = function () { filter = f[0]; picked = {}; showDelete(false); renderSongs(); };
+      fbox.appendChild(b);
+    });
     box.innerHTML = '';
-    if (!list.length) box.textContent = '저장된 곡이 없어요';
-    for (i = 0; i < list.length; i++) (function (s) {
-      songRow(box, s.name + about(s), [
-        ['클라우드에 올리기', function () { upload(s); }],
-        ['기기에서 삭제', function () {
-          if (!confirm('"' + s.name + '"을(를) 이 기기에서 삭제할까요?')) return;
-          var rest = storedList().filter(function (x) { return x.id !== s.id; });
-          put(LIST_KEY, JSON.stringify(rest));
-          loadSongs(); renderLocal();
-        }, 'gray']
-      ]);
-    })(list[i]);
+    view = shown();
+    if (!view.length) box.textContent = items.length ? '해당하는 곡이 없어요' : '저장된 곡이 없어요';
+    for (i = 0; i < view.length; i++) (function (it) {
+      var row = element('div', 'song' + (picked[it.key] ? ' sel' : ''));
+      row.appendChild(element('span', 'chk', picked[it.key] ? '✓' : ''));
+      row.appendChild(element('div', 'nm', it.name));
+      row.appendChild(element('div', 'sub', about(it.local || it.cloud) + it.why));
+      if (it.status) row.appendChild(element('span', 'st ' + it.status, statusName(it.status)));
+      row.onclick = function () {
+        if (busy) return;
+        if (picked[it.key]) delete picked[it.key]; else picked[it.key] = true;
+        showDelete(false); renderSongs();
+      };
+      box.appendChild(row);
+    })(view[i]);
+    drawBar();
   }
-  function upload(s) {
-    var key = cloudKey(s.name), body = {};
-    body['index/' + key] = { name: s.name, count: s.count, seconds: s.seconds, intro: introOf(s.name) };
-    body['songs/' + key] = s.text;
-    msg('"' + s.name + '" 올리는 중…');
-    db('PATCH', '', body, function () { msg('"' + s.name + '"을(를) 올렸어요', 'ok'); listCloud(true); });
+  function drawBar() {
+    var sel = selected(), view = shown();
+    var up = sel.filter(function (it) { return it.local; }).length, down = sel.filter(function (it) { return it.cloud; }).length;
+    $('upSel').textContent = '올리기' + (up ? ' ' + up : '');
+    $('downSel').textContent = '받기' + (down ? ' ' + down : '');
+    $('upSel').disabled = busy || !up;
+    $('downSel').disabled = busy || !down;
+    $('delSel').disabled = busy || !sel.length;
+    $('delLocal').disabled = !up;
+    $('delCloud').disabled = !down;
+    $('selAll').textContent = view.length && sel.length === view.length ? '선택 해제' : '모두 선택';
+    $('selAll').disabled = busy || !view.length;
+    $('cloudReload').disabled = busy;
   }
+  function showDelete(on) { $('delAsk').style.display = on ? 'block' : 'none'; $('actBox').style.display = on ? 'none' : ''; }
+  function names(list) {
+    return list.slice(0, 5).map(function (it) { return '· ' + it.name; }).join('\n') + (list.length > 5 ? '\n외 ' + (list.length - 5) + '곡' : '');
+  }
+
   function listCloud(quiet) {
     if (!quiet) msg('목록을 불러오는 중…');
     db('GET', '/index', null, function (res) {
-      var box = $('cloudList'), keys = [], k;
-      box.innerHTML = '';
-      for (k in res) if (res.hasOwnProperty(k)) keys.push(k);
-      keys.sort(function (a, b) { return String(res[a].name).localeCompare(String(res[b].name)); });
-      if (!keys.length) box.textContent = '올려둔 곡이 없어요';
-      for (var i = 0; i < keys.length; i++) (function (key) {
-        var s = res[key];
-        songRow(box, s.name + about(s), [
-          ['받기', function () { download(key, s); }],
-          ['클라우드에서 삭제', function () {
-            if (!confirm('"' + s.name + '"을(를) 클라우드에서 삭제할까요?')) return;
-            var body = {};
-            body['index/' + key] = null; body['songs/' + key] = null;
-            db('PATCH', '', body, function () { msg('삭제했어요', 'ok'); listCloud(true); });
-          }, 'gray']
-        ]);
-      })(keys[i]);
+      if (!get('_fbRefreshToken')) return;  // 기다리는 동안 로그아웃했다
+      cloudIndex = res || {};
+      renderSongs();
       if (!quiet) msg('');
     });
   }
-  function download(key, info) {
-    msg('"' + info.name + '" 받는 중…');
+  // 한 곡씩 차례로 처리한다. 실패한 곡은 선택된 채로 남는다
+  function runBatch(list, verb, did, one) {
+    var i = 0, ok = 0, failed = [], lastError = '';
+    function end() {
+      busy = false;
+      renderSongs();
+      if (failed.length) msg(ok + '곡을 ' + did + ', ' + failed.length + '곡 실패: ' + failed.join(', ') + ' (' + lastError + ')', 'warn');
+      else msg((list.length === 1 ? '"' + list[0].name + '"을(를) ' : ok + '곡을 ') + did, 'ok');
+      if (get('_fbRefreshToken')) listCloud(true);
+    }
+    function next() {
+      if (i >= list.length) { end(); return; }
+      var it = list[i++];
+      msg(i + '/' + list.length + ' ' + verb + ' 중… ' + it.name);
+      one(it, function (err) {
+        if (err) { failed.push(it.name); lastError = err; } else { ok++; delete picked[it.key]; }
+        next();
+      });
+    }
+    busy = true; showDelete(false); renderSongs(); next();
+  }
+  function ready() {
+    if (!get('_fbRefreshToken')) { msg('먼저 로그인하세요', 'warn'); return false; }
+    if (!cloudIndex) { listCloud(); return false; }  // 덮어쓰는지 알아야 하므로 목록부터 받는다
+    return true;
+  }
+  function overwriteOk(list, question) {
+    var diff = list.filter(function (it) { return it.status === 'diff'; });
+    return !diff.length || confirm(diff.length + '곡은 기기와 클라우드의 내용이 달라요. ' + question + '\n' + names(diff));
+  }
+  function uploadOne(it, done) {
+    var s = it.local, body = {};
+    body['index/' + it.key] = { name: s.name, count: s.count, seconds: s.seconds, intro: introOf(s.name), hash: textHash(s.text) };
+    body['songs/' + it.key] = s.text;
+    db('PATCH', '', body, function () { done(); }, done);
+  }
+  function downloadOne(it, done) {
+    var key = it.key, info = it.cloud;
     db('GET', '/songs/' + encodeURIComponent(key), null, function (text) {
       var o = null;
       try { o = JSON.parse(text); } catch (e) {}
-      if (!o || !o.bpm || !o.notes || !o.notes.length) { msg('곡 데이터가 올바르지 않아요', 'warn'); return; }
+      if (!o || !o.bpm || !o.notes || !o.notes.length) { done('곡 데이터가 올바르지 않아요'); return; }
       // 같은 이름의 곡(PC 원본, 예전에 받은 것)은 받은 것으로 바꾼다
       var id = 'cloud:' + key, list = storedList().filter(function (x) { return x.id !== id && x.name !== info.name; });
       list.push({ id: id, name: info.name, count: o.notes.length, seconds: info.seconds, text: text });
-      try { localStorage.setItem(LIST_KEY, JSON.stringify(list)); } catch (e2) { msg('저장 공간이 부족해요', 'warn'); return; }
+      try { localStorage.setItem(LIST_KEY, JSON.stringify(list)); } catch (e2) { done('저장 공간이 부족해요'); return; }
       if (info.intro !== undefined) setIntro(info.name, info.intro);
       cfg.song = 'm' + id; saveCfg();  // 메뉴로 돌아가면 방금 받은 곡이 선택돼 있게
-      loadSongs(); renderLocal();
-      msg('"' + info.name + '"을(를) 받았어요. 게임 메뉴에서 바로 칠 수 있어요', 'ok');
-    });
+      loadSongs();
+      done();
+    }, done);
   }
+  $('upSel').onclick = function () {
+    var list = selected().filter(function (it) { return it.local; });
+    if (list.length && ready() && overwriteOk(list, '클라우드를 이 기기의 것으로 덮어쓸까요?')) runBatch(list, '올리는', '올렸어요', uploadOne);
+  };
+  $('downSel').onclick = function () {
+    var list = selected().filter(function (it) { return it.cloud; });
+    if (list.length && ready() && overwriteOk(list, '이 기기를 클라우드의 것으로 덮어쓸까요?')) runBatch(list, '받는', '받았어요', downloadOne);
+  };
+  $('delSel').onclick = function () { showDelete(true); msg('어디에서 삭제할까요?'); };
+  $('delNo').onclick = function () { showDelete(false); msg(''); };
+  $('delLocal').onclick = function () {
+    var list = selected().filter(function (it) { return it.local; }), gone = {};
+    var only = list.filter(function (it) { return it.status !== 'same'; }).length;
+    if (!list.length || !confirm(list.length + '곡을 이 기기에서 삭제할까요?' +
+      (cloudIndex && only ? '\n(' + only + '곡은 클라우드에 같은 내용이 없어요)' : '') + '\n' + names(list))) return;
+    var fromPc = list.some(function (it) { return String(it.local.id).indexOf('local:') === 0; });
+    list.forEach(function (it) { gone[it.key] = true; delete picked[it.key]; });
+    put(LIST_KEY, JSON.stringify(storedList().filter(function (x) { return !gone[cloudKey(x.name)]; })));
+    loadSongs(); showDelete(false); renderSongs();
+    msg(list.length + '곡을 이 기기에서 삭제했어요' + (fromPc ? ' (PC 변환 곡은 play.bat 을 다시 켜면 돌아와요)' : ''), 'ok');
+  };
+  $('delCloud').onclick = function () {
+    var list = selected().filter(function (it) { return it.cloud; }), body = {};
+    if (!list.length || !confirm(list.length + '곡을 클라우드에서 삭제할까요? 되돌릴 수 없어요.\n' + names(list))) return;
+    list.forEach(function (it) { body['index/' + it.key] = null; body['songs/' + it.key] = null; });
+    busy = true; showDelete(false); renderSongs(); msg('삭제하는 중…');
+    db('PATCH', '', body, function () {
+      busy = false;
+      list.forEach(function (it) { delete picked[it.key]; delete cloudIndex[it.key]; });
+      renderSongs(); msg(list.length + '곡을 클라우드에서 삭제했어요', 'ok');
+      listCloud(true);
+    }, function (err) { busy = false; renderSongs(); msg(err, 'warn'); });
+  };
+  $('selAll').onclick = function () {
+    var view = shown(), all = selected().length === view.length, i;
+    picked = {};
+    if (!all) for (i = 0; i < view.length; i++) picked[view[i].key] = true;
+    showDelete(false); renderSongs();
+  };
   function authUI() {
     var on = !!get('_fbRefreshToken');
     $('loginBox').style.display = on ? 'none' : '';
     $('loggedBox').style.display = on ? '' : 'none';
     $('fbWho').textContent = '로그인됨: ' + get('fbEmail');
-    if (!on) { $('fbEmail').value = get('fbEmail'); $('cloudList').innerHTML = ''; }
+    if (!on) { $('fbEmail').value = get('fbEmail'); cloudIndex = null; }
   }
   $('cloudBtn').onclick = function () {
     $('menu').style.display = 'none'; $('cloud').style.display = 'block';
-    msg(''); authUI(); renderLocal(); window.scrollTo(0, 0);
+    picked = {}; filter = 'all'; cloudIndex = null;
+    msg(''); authUI(); showDelete(false); renderSongs(); window.scrollTo(0, 0);
     if (get('_fbRefreshToken')) listCloud();
   };
   $('cloudClose').onclick = function () { $('cloud').style.display = 'none'; $('menu').style.display = ''; drawMenu(); window.scrollTo(0, 0); };
@@ -844,7 +989,7 @@
   };
   $('fbLogout').onclick = function () {
     try { localStorage.removeItem('_fbIdToken'); localStorage.removeItem('_fbIdTokenExp'); localStorage.removeItem('_fbRefreshToken'); } catch (e) {}
-    authUI(); msg('로그아웃했어요');
+    authUI(); showDelete(false); renderSongs(); msg('로그아웃했어요');
   };
 
   // 홈 화면 앱(전체화면)에서는 다른 페이지로 가면 사파리로 튕기므로 링크를 숨긴다
