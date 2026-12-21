@@ -3,6 +3,6 @@
 // - 그 외 자잘한 업데이트(버그 수정, 레벨 추가, 작은 기능): 마지막 숫자를
 //   0.x.1, 0.x.2 처럼 올림
 // 정식 릴리즈 개념이 없는 개인 저장소라 1.0은 없음 — 계속 0.x(.y)로만 올라감.
-window.APP_VERSION = '0.13.35';
-window.APP_VERSION_NOTE = '피아노 게임 — 곡 관리를 한 목록으로 합치고 여러 곡을 한 번에 올리기·받기·삭제';
-window.APP_VERSION_DATE = '2026-12-13';
+window.APP_VERSION = '0.14.0';
+window.APP_VERSION_NOTE = '노노그램 추가 — 이모지 그림을 5×5·10×10·15×15로 줄인 문제, 다 풀면 원래 색이 나타남';
+window.APP_VERSION_DATE = '2026-12-21';

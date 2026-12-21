@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="ko" manifest="app.appcache">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>노노그램</title>
+<link rel="stylesheet" href="style.css?v=16">
+<style>
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .row { text-align: center; margin: 6px 0; }
+  select { font-size: 18px; }
+  #info { text-align: center; font-size: 18px; margin: 4px 0 6px; }
+  #cv { display: block; margin: 0 auto; background: #fff; border-radius: 6px; -ms-touch-action: none; touch-action: none; }
+  #msg { text-align: center; font-size: 24px; font-weight: bold; color: #2a9d4b; height: 40px; margin-top: 6px; }
+  .tool { width: 110px; font-size: 20px; padding: 10px 0; margin: 3px; }
+  .tool.on { background: #1a4fd8; color: #fff; }
+  .em { display: inline-block; vertical-align: middle; }
+</style>
+</head>
+<body>
+<div class="top"><a href="index.html" id="home">‹ 홈</a> 노노그램</div>
+<div class="wrap">
+  <div class="row">
+    <select id="lvl"><option value="5">쉬움 5×5</option><option value="10" selected>보통 10×10</option><option value="15">어려움 15×15</option></select>
+    <button class="btn gray" id="go">새 문제</button>
+    <button class="btn gray" id="clr">처음부터</button>
+    <button class="btn gray" id="chk">틀린 칸 보기</button>
+  </div>
+  <div id="info">시간 <b id="tm">0:00</b> · 푼 문제 <b id="cnt">0</b>/<b id="all">0</b> · 최고 <b id="best">-</b></div>
+  <canvas id="cv"></canvas>
+  <div id="msg"></div>
+  <div class="row">
+    <button class="btn tool on" id="tF">■ 칠하기</button>
+    <button class="btn tool" id="tX">✕ 빈칸 표시</button>
+  </div>
+  <p style="text-align:center;color:#888;margin:4px 0">숫자는 그 줄에서 칠할 칸이 이어진 개수입니다. 끌면 한 줄을 한 번에 칠해요. 진한 회색 칸은 처음부터 주어진 힌트입니다. 다 풀면 숨은 그림이 나타나요.</p>
+</div>
+<script src="emoji.js?v=16"></script>
+<script src="nonogram-data.js?v=1"></script>
+<script>
+(function () {
+  function $(i) { return document.getElementById(i); }
+  var cv = $('cv'), ctx = cv.getContext('2d');
+  var N = 10, P = null, cur = [], lock = [], sol = [], rowC = [], colC = [], tool = 1;
+  var CS = 30, LW = 0, TH = 0, W = 0, H = 0, dpr = window.devicePixelRatio || 1;
+  var sec = 0, tmr = null, done = false, revealT = 0, revealIv = null, wrong = null, wrongTo = null;
+  var SV = 'nonoSave1', SD = 'nonoSolved1', BT = 'nonoBest1';
+
+  function load(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
+  function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+
+  // ---- 문제 ----
+  function clueOf(a) {
+    var r = [], n = 0, i;
+    for (i = 0; i < a.length; i++) { if (a[i]) n++; else if (n) { r.push(n); n = 0; } }
+    if (n) r.push(n);
+    return r.length ? r : [0];
+  }
+  function setup(p, size) {
+    P = p; N = size; cur = []; lock = []; sol = []; rowC = []; colC = []; done = false; wrong = null; revealT = 0;
+    var r, c, i;
+    for (r = 0; r < N; r++) for (c = 0; c < N; c++) { sol.push(p.r[r].charAt(c) === '1' ? 1 : 0); cur.push(0); lock.push(0); }
+    for (r = 0; r < N; r++) { var a = []; for (c = 0; c < N; c++) a.push(sol[r * N + c]); rowC.push(clueOf(a)); }
+    for (c = 0; c < N; c++) { var b = []; for (r = 0; r < N; r++) b.push(sol[r * N + c]); colC.push(clueOf(b)); }
+    for (i = 0; i < p.h.length; i++) { lock[p.h[i]] = 1; cur[p.h[i]] = sol[p.h[i]] ? 1 : 2; }
+    sec = 0; $('msg').innerHTML = '';
+    if (revealIv) { clearInterval(revealIv); revealIv = null; }
+    layout(); draw(); stats();
+    if (tmr) clearInterval(tmr);
+    tmr = setInterval(tick, 1000);
+  }
+  function solvedMap() { return load(SD, {}); }
+  function pick(size) {
+    var list = window.NONO[size], sm = solvedMap()[size] || {}, un = [], i;
+    for (i = 0; i < list.length; i++) if (!sm[list[i].e]) un.push(i);
+    if (!un.length) { un = []; for (i = 0; i < list.length; i++) un.push(i); }   // 다 풀었으면 처음부터 다시
+    return list[un[Math.floor(Math.random() * un.length)]];
+  }
+  function newGame() {
+    var size = parseInt($('lvl').value, 10);
+    setup(pick(size), size);
+    save();
+  }
+  function stats() {
+    var size = parseInt($('lvl').value, 10), sm = solvedMap()[size] || {}, n = 0, k;
+    for (k in sm) if (sm.hasOwnProperty(k)) n++;
+    $('cnt').innerHTML = n; $('all').innerHTML = window.NONO[size].length;
+    var b = load(BT, {})[size];
+    $('best').innerHTML = b ? fmt(b) : '-';
+  }
+  function fmt(s) { return Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60); }
+  function tick() { if (!done) { sec++; $('tm').innerHTML = fmt(sec); } }
+  function save() { if (P && !done) store(SV, { n: N, e: P.e, cur: cur, sec: sec }); else store(SV, null); }
+
+  // ---- 화면 ----
+  function layout() {
+    var mr = 1, mc = 1, i;
+    for (i = 0; i < N; i++) { if (rowC[i].length > mr) mr = rowC[i].length; if (colC[i].length > mc) mc = colC[i].length; }
+    var availW = Math.min(window.innerWidth - 16, 760);
+    var availH = window.innerHeight - 300;
+    if (availH < 300) availH = 300;
+    var units = Math.max(N + mr * 0.62 + 0.3, N + mc * 0.62 + 0.3);
+    CS = Math.floor(Math.min(availW, availH) / units);
+    if (CS > 56) CS = 56;
+    if (CS < 20) CS = 20;
+    var cw = Math.ceil(CS * 0.62);
+    LW = mr * cw + 8; TH = mc * cw + 8;
+    W = LW + N * CS + 4; H = TH + N * CS + 4;
+    cv.style.width = W + 'px'; cv.style.height = H + 'px';
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function lineOk(vals, clue) {
+    var a = [], i;
+    for (i = 0; i < vals.length; i++) a.push(vals[i] === 1 ? 1 : 0);
+    var c = clueOf(a);
+    if (c.length !== clue.length) return false;
+    for (i = 0; i < c.length; i++) if (c[i] !== clue[i]) return false;
+    return true;
+  }
+  function draw() {
+    var r, c, i, x, y, cw = Math.ceil(CS * 0.62);
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = 'bold ' + Math.max(11, Math.floor(cw * 0.78)) + 'px Helvetica,Arial,sans-serif';
+    // 힌트 숫자
+    for (r = 0; r < N; r++) {
+      var rv = [], ok;
+      for (c = 0; c < N; c++) rv.push(cur[r * N + c]);
+      ok = lineOk(rv, rowC[r]);
+      ctx.fillStyle = ok ? '#bbb' : '#222';
+      for (i = 0; i < rowC[r].length; i++) {
+        x = LW - 4 - (rowC[r].length - i - 0.5) * cw; y = TH + r * CS + CS / 2;
+        ctx.fillText(rowC[r][i], x, y);
+      }
+    }
+    for (c = 0; c < N; c++) {
+      var cvv = [], ok2;
+      for (r = 0; r < N; r++) cvv.push(cur[r * N + c]);
+      ok2 = lineOk(cvv, colC[c]);
+      ctx.fillStyle = ok2 ? '#bbb' : '#222';
+      for (i = 0; i < colC[c].length; i++) {
+        x = LW + c * CS + CS / 2; y = TH - 4 - (colC[c].length - i - 0.5) * cw;
+        ctx.fillText(colC[c][i], x, y);
+      }
+    }
+    // 칸
+    var kcol = revealColors();
+    for (r = 0; r < N; r++) for (c = 0; c < N; c++) {
+      var p = r * N + c, v = cur[p];
+      x = LW + c * CS; y = TH + r * CS;
+      if (done) {
+        if (sol[p]) {
+          ctx.fillStyle = revealT > p / (N * N) * 0.8 ? kcol[p] : '#333';
+          ctx.fillRect(x, y, CS, CS);
+        }
+        continue;
+      }
+      if (v === 1) { ctx.fillStyle = lock[p] ? '#5b6577' : '#1f2d4a'; ctx.fillRect(x, y, CS, CS); }
+      else if (lock[p]) { ctx.fillStyle = '#e4e7ee'; ctx.fillRect(x, y, CS, CS); }
+      if (v === 2) {
+        ctx.strokeStyle = lock[p] ? '#8a93a6' : '#9aa'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(x + CS * 0.28, y + CS * 0.28); ctx.lineTo(x + CS * 0.72, y + CS * 0.72);
+        ctx.moveTo(x + CS * 0.72, y + CS * 0.28); ctx.lineTo(x + CS * 0.28, y + CS * 0.72); ctx.stroke();
+      }
+      if (wrong && wrong[p]) {
+        ctx.fillStyle = 'rgba(229,72,77,.85)'; ctx.fillRect(x, y, CS, CS);
+      }
+    }
+    // 격자선
+    ctx.strokeStyle = '#c4c9d4'; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (i = 0; i <= N; i++) {
+      if (i % 5) {
+        ctx.moveTo(LW + i * CS + 0.5, TH); ctx.lineTo(LW + i * CS + 0.5, TH + N * CS);
+        ctx.moveTo(LW, TH + i * CS + 0.5); ctx.lineTo(LW + N * CS, TH + i * CS + 0.5);
+      }
+    }
+    ctx.stroke();
+    ctx.strokeStyle = '#333'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (i = 0; i <= N; i += 5) {
+      ctx.moveTo(LW + i * CS + 0.5, TH); ctx.lineTo(LW + i * CS + 0.5, TH + N * CS);
+      ctx.moveTo(LW, TH + i * CS + 0.5); ctx.lineTo(LW + N * CS, TH + i * CS + 0.5);
+    }
+    if (N % 5) {
+      ctx.moveTo(LW + N * CS + 0.5, TH); ctx.lineTo(LW + N * CS + 0.5, TH + N * CS);
+      ctx.moveTo(LW, TH + N * CS + 0.5); ctx.lineTo(LW + N * CS, TH + N * CS + 0.5);
+    }
+    ctx.stroke();
+  }
+  // 칠한 칸의 원래 색(칸당 rgb 16진 3자리) -> 칸 번호별 색
+  function revealColors() {
+    var out = [], i, j = 0, k = P ? P.k : '';
+    for (i = 0; i < N * N; i++) {
+      if (sol[i]) {
+        var s = k.substr(j * 3, 3); j++;
+        out.push('rgb(' + parseInt(s.charAt(0), 16) * 17 + ',' + parseInt(s.charAt(1), 16) * 17 + ',' + parseInt(s.charAt(2), 16) * 17 + ')');
+      } else out.push('#fff');
+    }
+    return out;
+  }
+
+  // ---- 입력 ----
+  var dragging = false, paintVal = 0, from = 0, sr = 0, sc = 0, axis = '';
+  function cellAt(ev) {
+    var rc = cv.getBoundingClientRect(), x = ev.clientX - rc.left - LW, y = ev.clientY - rc.top - TH;
+    if (x < 0 || y < 0 || x >= N * CS || y >= N * CS) return null;
+    return { r: Math.floor(y / CS), c: Math.floor(x / CS) };
+  }
+  function apply(r, c) {
+    var p = r * N + c;
+    if (lock[p]) return;
+    if (paintVal === 0) { if (cur[p] === from) cur[p] = 0; }
+    else if (cur[p] === 0) cur[p] = paintVal;
+  }
+  function down(pt) {
+    if (done || !P) return;
+    var h = cellAt(pt);
+    if (!h) return;
+    wrong = null;
+    var p = h.r * N + h.c;
+    if (lock[p]) return;
+    if (cur[p] === tool) { paintVal = 0; from = tool; cur[p] = 0; }   // 같은 표시를 다시 누르면 지우기
+    else { paintVal = tool; from = 0; cur[p] = tool; }
+    dragging = true; sr = h.r; sc = h.c; axis = '';
+    draw();
+  }
+  function move(pt) {
+    if (!dragging) return;
+    var h = cellAt(pt);
+    if (!h) return;
+    if (!axis && (h.r !== sr || h.c !== sc)) axis = Math.abs(h.r - sr) >= Math.abs(h.c - sc) ? 'v' : 'h';
+    var r = axis === 'h' ? sr : h.r, c = axis === 'v' ? sc : h.c;
+    apply(r, c);
+    draw();
+  }
+  function up() {
+    if (!dragging) return;
+    dragging = false;
+    save();
+    checkWin();
+  }
+  cv.addEventListener('touchstart', function (e) { e.preventDefault(); down(e.touches[0]); }, false);
+  cv.addEventListener('touchmove', function (e) { e.preventDefault(); move(e.touches[0]); }, false);
+  cv.addEventListener('touchend', function (e) { e.preventDefault(); up(); }, false);
+  cv.addEventListener('mousedown', function (e) { down(e); }, false);
+  window.addEventListener('mousemove', function (e) { move(e); }, false);
+  window.addEventListener('mouseup', function () { up(); }, false);
+
+  function checkWin() {
+    if (done) return;
+    for (var i = 0; i < N * N; i++) if ((cur[i] === 1 ? 1 : 0) !== sol[i]) return;
+    done = true; store(SV, null);
+    var sm = solvedMap();
+    if (!sm[N]) sm[N] = {};
+    sm[N][P.e] = 1; store(SD, sm);
+    var b = load(BT, {});
+    if (!b[N] || sec < b[N]) { b[N] = sec; store(BT, b); }
+    stats();
+    $('msg').innerHTML = window.emo(P.e, 36) + ' 찾았다! (' + fmt(sec) + ')';
+    revealT = 0;
+    revealIv = setInterval(function () {
+      revealT += 0.08; draw();
+      if (revealT > 1.2) { clearInterval(revealIv); revealIv = null; }
+    }, 60);
+    draw();
+  }
+
+  // ---- 버튼 ----
+  $('go').onclick = newGame;
+  $('lvl').onchange = newGame;
+  $('clr').onclick = function () {
+    if (!P || done) return;
+    for (var i = 0; i < N * N; i++) if (!lock[i]) cur[i] = 0;
+    wrong = null; draw(); save();
+  };
+  $('chk').onclick = function () {
+    if (!P || done) return;
+    wrong = {};
+    var any = false;
+    for (var i = 0; i < N * N; i++) if (cur[i] === 1 && !sol[i]) { wrong[i] = 1; any = true; }
+    $('msg').innerHTML = any ? '' : '틀린 칸이 없어요';
+    if (wrongTo) clearTimeout(wrongTo);
+    wrongTo = setTimeout(function () { wrong = null; $('msg').innerHTML = ''; draw(); }, 1800);
+    draw();
+  };
+  function setTool(t) { tool = t; $('tF').className = 'btn tool' + (t === 1 ? ' on' : ''); $('tX').className = 'btn tool' + (t === 2 ? ' on' : ''); }
+  $('tF').onclick = function () { setTool(1); };
+  $('tX').onclick = function () { setTool(2); };
+  window.addEventListener('resize', function () { if (P) { layout(); draw(); } }, false);
+  window.addEventListener('orientationchange', function () { setTimeout(function () { if (P) { layout(); draw(); } }, 200); }, false);
+  if (window.navigator.standalone) { var hm = $('home'); if (hm) hm.style.display = 'inline'; }
+
+  // ---- 시작: 하던 판이 있으면 이어서 ----
+  (function init() {
+    var sv = load(SV, null);
+    if (sv && window.NONO[sv.n]) {
+      var list = window.NONO[sv.n], i;
+      for (i = 0; i < list.length; i++) if (list[i].e === sv.e) {
+        $('lvl').value = String(sv.n);
+        setup(list[i], sv.n);
+        if (sv.cur && sv.cur.length === N * N) for (var j = 0; j < N * N; j++) if (!lock[j]) cur[j] = sv.cur[j];
+        sec = sv.sec || 0; $('tm').innerHTML = fmt(sec);
+        draw();
+        return;
+      }
+    }
+    newGame();
+  })();
+  window.NG = { geo: function () { return { CS: CS, LW: LW, TH: TH, W: W, H: H }; }, cur: function () { return cur; }, sol: function () { return sol; }, N: function () { return N; }, done: function () { return done; },
+                lock: function () { return lock; }, rowC: function () { return rowC; }, colC: function () { return colC; } };
+})();
+</script>
+</body>
+</html>
