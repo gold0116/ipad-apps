@@ -33,6 +33,7 @@
   <div class="row">
     <button class="btn tool on" id="tF">■ 칠하기</button>
     <button class="btn tool" id="tX">✕ 빈칸 표시</button>
+    <button class="btn gray tool" id="undo" disabled>↶ 취소</button>
   </div>
   <p style="text-align:center;color:#888;margin:4px 0">숫자는 그 줄에서 칠할 칸이 이어진 개수입니다. 끌면 한 줄을 한 번에 칠해요. 진한 회색 칸은 처음부터 주어진 힌트입니다. 다 풀면 숨은 그림이 나타나요.</p>
 </div>
@@ -64,7 +65,7 @@
     for (r = 0; r < N; r++) { var a = []; for (c = 0; c < N; c++) a.push(sol[r * N + c]); rowC.push(clueOf(a)); }
     for (c = 0; c < N; c++) { var b = []; for (r = 0; r < N; r++) b.push(sol[r * N + c]); colC.push(clueOf(b)); }
     for (i = 0; i < p.h.length; i++) { lock[p.h[i]] = 1; cur[p.h[i]] = sol[p.h[i]] ? 1 : 2; }
-    sec = 0; $('msg').innerHTML = '';
+    sec = 0; $('msg').innerHTML = ''; hist = []; snap = null; updUndo();
     if (revealIv) { clearInterval(revealIv); revealIv = null; }
     layout(); draw(); stats();
     if (tmr) clearInterval(tmr);
@@ -204,6 +205,7 @@
   }
 
   // ---- 입력 ----
+  var snap = null, hist = [];
   var dragging = false, paintVal = 0, from = 0, sr = 0, sc = 0, axis = '';
   function cellAt(ev) {
     var rc = cv.getBoundingClientRect(), x = ev.clientX - rc.left - LW, y = ev.clientY - rc.top - TH;
@@ -223,6 +225,7 @@
     wrong = null;
     var p = h.r * N + h.c;
     if (lock[p]) return;
+    snap = cur.slice();
     if (cur[p] === tool) { paintVal = 0; from = tool; cur[p] = 0; }   // 같은 표시를 다시 누르면 지우기
     else { paintVal = tool; from = 0; cur[p] = tool; }
     dragging = true; sr = h.r; sc = h.c; axis = '';
@@ -240,9 +243,26 @@
   function up() {
     if (!dragging) return;
     dragging = false;
+    pushHist(snap);
     save();
     checkWin();
   }
+  // ---- 취소(되돌리기): 한 번 끌거나 누른 것을 한 단위로 ----
+  function pushHist(before) {
+    if (!before) return;
+    var i, diff = false;
+    for (i = 0; i < before.length; i++) if (before[i] !== cur[i]) { diff = true; break; }
+    if (!diff) return;
+    hist.push(before);
+    if (hist.length > 300) hist.shift();
+    updUndo();
+  }
+  function updUndo() { $('undo').disabled = !hist.length || done; $('undo').style.opacity = $('undo').disabled ? '.4' : '1'; }
+  $('undo').onclick = function () {
+    if (done || !hist.length) return;
+    cur = hist.pop(); wrong = null;
+    draw(); save(); updUndo();
+  };
   cv.addEventListener('touchstart', function (e) { e.preventDefault(); down(e.touches[0]); }, false);
   cv.addEventListener('touchmove', function (e) { e.preventDefault(); move(e.touches[0]); }, false);
   cv.addEventListener('touchend', function (e) { e.preventDefault(); up(); }, false);
@@ -274,7 +294,9 @@
   $('lvl').onchange = newGame;
   $('clr').onclick = function () {
     if (!P || done) return;
+    var before = cur.slice();
     for (var i = 0; i < N * N; i++) if (!lock[i]) cur[i] = 0;
+    pushHist(before);
     wrong = null; draw(); save();
   };
   $('chk').onclick = function () {
