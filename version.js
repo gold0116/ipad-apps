@@ -3,6 +3,6 @@
 // - 그 외 자잘한 업데이트(버그 수정, 레벨 추가, 작은 기능): 마지막 숫자를
 //   0.x.1, 0.x.2 처럼 올림
 // 정식 릴리즈 개념이 없는 개인 저장소라 1.0은 없음 — 계속 0.x(.y)로만 올라감.
-window.APP_VERSION = '0.14.1';
-window.APP_VERSION_NOTE = '노노그램 — 터치 실수를 되돌리는 취소 버튼 추가';
-window.APP_VERSION_DATE = '2026-12-22';
+window.APP_VERSION = '0.15.0';
+window.APP_VERSION_NOTE = 'VOD 스냅샷 추가 — PC·폰에서 날짜별로 올려둔 다시보기·글+댓글을 iPad에서 봄';
+window.APP_VERSION_DATE = '2026-12-26';

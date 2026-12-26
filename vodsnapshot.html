@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="ko" manifest="app.appcache">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>VOD 스냅샷</title>
+<link rel="stylesheet" href="style.css?v=16">
+<style>
+  h2 { font-size: 18px; margin: 22px 0 8px; border-left: 5px solid #2f6fed; padding-left: 8px; }
+  .box { background: #fff; border-radius: 12px; padding: 12px; margin-bottom: 8px; }
+  input[type=email], input[type=password] { width: 100%; font-size: 16px; padding: 10px; border: 1px solid #ccc; border-radius: 10px; margin-top: 4px; }
+  .small { font-size: 13px; color: #777; }
+  .ok { color: #1a7f3c; } .warn { color: #c33; }
+  .daterow { display: block; width: 100%; text-align: left; background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 10px 12px; margin-bottom: 6px; font: inherit; }
+  .daterow .d { font-weight: bold; font-size: 15px; }
+  .daterow .s { color: #777; font-size: 13px; margin-top: 2px; }
+  .sname { font-weight: bold; font-size: 16px; margin: 16px 0 6px; }
+  .item { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; margin-bottom: 6px; overflow: hidden; }
+  .row { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 10px 12px; font: inherit; }
+  .row .m { color: #777; font-size: 13px; margin-top: 2px; }
+  .body { padding: 10px 12px; border-top: 1px solid #e5e7eb; }
+  .go { display: inline-block; background: #2f6fed; color: #fff; text-decoration: none; border-radius: 8px; padding: 5px 12px; margin-bottom: 8px; font-size: 13px; }
+  .content { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 8px; }
+  .c { border-top: 1px solid #eee; padding: 8px 0; }
+  .r { margin: 6px 0 0 10px; padding: 6px 0 0 10px; border-left: 2px solid #eee; }
+  .who { font-size: 13px; color: #777; }
+  .who b { color: #222; }
+  .tag { display: inline-block; font-size: 11px; color: #2f6fed; border: 1px solid #2f6fed; border-radius: 4px; padding: 0 4px; margin-right: 5px; }
+  .txt { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .txt a { color: #2f6fed; }
+  .cimg { display: block; max-width: min(100%,260px); max-height: 260px; height: auto; margin: 4px 0; border-radius: 6px; }
+  .imgs img { display: block; max-width: 100%; height: auto; margin: 8px 0; border-radius: 8px; }
+  .empty { padding: 20px; text-align: center; color: #777; }
+  .back { margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<div class="top"><a href="index.html">‹ 홈</a> VOD 스냅샷</div>
+<div class="wrap">
+  <p class="small">PC나 폰에서 미리 받아 올려둔 날짜별 스냅샷을 봐요. 댓글까지 그 시점 모습 그대로 저장해 둔 것이라, 그 뒤에 새로 달리는 댓글은 안 보여요.</p>
+
+  <h2>로그인</h2>
+  <div class="box">
+    <div id="fbAuthState" class="small">로그인 확인 중…</div>
+    <div id="fbLoginBox">
+      <div class="small" style="margin-top:6px">이메일</div>
+      <input type="email" id="fbEmail" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="example@gmail.com">
+      <div class="small" style="margin-top:6px">비밀번호</div>
+      <input type="password" id="fbPw" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="비밀번호">
+      <div style="margin-top:8px"><button class="btn" id="fbLogin">로그인</button></div>
+    </div>
+    <div style="margin-top:4px"><button class="btn gray" id="fbLogout" style="display:none">로그아웃</button></div>
+    <div id="msgLogin" style="margin-top:6px"></div>
+  </div>
+
+  <div id="dateSection" style="display:none">
+    <h2>날짜 고르기</h2>
+    <div class="box">
+      <button class="btn gray" id="reload">목록 새로고침</button>
+      <div id="msgList" style="margin-top:6px"></div>
+      <div id="dateList" style="margin-top:8px"></div>
+    </div>
+  </div>
+
+  <div id="viewSection" style="display:none">
+    <button class="btn gray back" id="toList">‹ 날짜 목록</button>
+    <div id="viewMsg" class="small" style="margin-bottom:8px"></div>
+    <div id="view"></div>
+  </div>
+</div>
+<script>
+(function () {
+  function $(i) { return document.getElementById(i); }
+  function say(id, t, cls) { var e = $(id); e.className = cls || 'small'; e.textContent = t; }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  // ---- Firebase 로그인(REST) — ipad-apps의 backup.html과 같은 방식, SDK 없이 XMLHttpRequest ----
+  var FB_API_KEY = 'AIzaSyBufyiXqR_dUt51GsNOBwuIOvO5ncVimIc';
+  var FB_URL = 'https://mywork-memo-01-default-rtdb.asia-southeast1.firebasedatabase.app/vodSnapshots';
+
+  function get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function put(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function fbAuth() {
+    return { idToken: get('_vsIdToken'), exp: parseInt(get('_vsIdTokenExp'), 10) || 0, refreshToken: get('_vsRefreshToken'), email: get('vsEmail') };
+  }
+  function fbSaveAuth(a) {
+    if (a.idToken != null) put('_vsIdToken', a.idToken);
+    if (a.exp != null) put('_vsIdTokenExp', String(a.exp));
+    if (a.refreshToken != null) put('_vsRefreshToken', a.refreshToken);
+    if (a.email != null) put('vsEmail', a.email);
+  }
+  function fbClearAuth() {
+    try { localStorage.removeItem('_vsIdToken'); localStorage.removeItem('_vsIdTokenExp'); localStorage.removeItem('_vsRefreshToken'); } catch (e) {}
+  }
+  function fbUpdateAuthUI() {
+    var a = fbAuth();
+    if (a.refreshToken) {
+      $('fbAuthState').innerHTML = '<span class="ok">로그인됨: ' + (a.email || '(이메일 저장 안 됨)') + '</span>';
+      $('fbLoginBox').style.display = 'none';
+      $('fbLogout').style.display = '';
+      $('dateSection').style.display = '';
+      loadDates();
+    } else {
+      $('fbAuthState').textContent = '로그인 안 됨 — 아래에 이메일로 로그인하세요';
+      $('fbLoginBox').style.display = '';
+      $('fbLogout').style.display = 'none';
+      $('dateSection').style.display = 'none';
+      $('viewSection').style.display = 'none';
+    }
+  }
+  function fbPost(url, bodyObj, cb) {
+    var x = new XMLHttpRequest();
+    x.open('POST', url, true);
+    x.setRequestHeader('Content-Type', 'application/json');
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      var res; try { res = JSON.parse(x.responseText); } catch (e) { res = null; }
+      if (x.status >= 200 && x.status < 300 && res) cb(null, res);
+      else cb((res && res.error && (res.error.message || res.error)) || ('상태 ' + x.status), null);
+    };
+    x.onerror = function () { cb('네트워크 오류', null); };
+    try { x.send(JSON.stringify(bodyObj)); } catch (e) { cb(String(e.message || e), null); }
+  }
+  $('fbLogin').onclick = function () {
+    var email = $('fbEmail').value.replace(/^\s+|\s+$/g, ''), pw = $('fbPw').value;
+    if (!email || !pw) { say('msgLogin', '이메일과 비밀번호를 입력하세요', 'warn'); return; }
+    say('msgLogin', '로그인 중…');
+    fbPost('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + FB_API_KEY,
+      { email: email, password: pw, returnSecureToken: true }, function (err, res) {
+        if (err) { say('msgLogin', '로그인 실패: ' + String(err), 'warn'); return; }
+        fbSaveAuth({ idToken: res.idToken, exp: new Date().getTime() + (parseInt(res.expiresIn, 10) || 3600) * 1000 - 60000, refreshToken: res.refreshToken, email: res.email });
+        $('fbPw').value = '';
+        fbUpdateAuthUI();
+        say('msgLogin', '로그인했어요', 'ok');
+      });
+  };
+  $('fbLogout').onclick = function () { fbClearAuth(); fbUpdateAuthUI(); say('msgLogin', '로그아웃했어요'); };
+  function fbRefresh(cb) {
+    var a = fbAuth();
+    if (!a.refreshToken) { cb('login_required'); return; }
+    fbPost('https://securetoken.googleapis.com/v1/token?key=' + FB_API_KEY,
+      { grant_type: 'refresh_token', refresh_token: a.refreshToken }, function (err, res) {
+        if (err) { cb(err); return; }
+        fbSaveAuth({ idToken: res.id_token, exp: new Date().getTime() + (parseInt(res.expires_in, 10) || 3600) * 1000 - 60000, refreshToken: res.refresh_token });
+        cb(null, res.id_token);
+      });
+  }
+  function fbEnsureToken(cb) {
+    var a = fbAuth();
+    if (!a.refreshToken) { cb('login_required'); return; }
+    if (a.idToken && a.exp > new Date().getTime()) { cb(null, a.idToken); return; }
+    fbRefresh(cb);
+  }
+  function fbAuthFail(msgId, err) {
+    if (err === 'login_required') { say(msgId, '먼저 위에서 이메일로 로그인하세요', 'warn'); return; }
+    fbClearAuth(); fbUpdateAuthUI();
+    say(msgId, '로그인이 만료됐어요. 다시 로그인하세요: ' + String(err), 'warn');
+  }
+  // path: 'index' 또는 'data/2026-12-20'. GET만 쓴다(올리기는 PC/폰 쪽)
+  function fbGet(path, msgId, cb) {
+    fbEnsureToken(function (err, idToken) {
+      if (err) { fbAuthFail(msgId, err); return; }
+      var x = new XMLHttpRequest();
+      x.open('GET', FB_URL + '/' + path + '.json?auth=' + encodeURIComponent(idToken), true);
+      x.onreadystatechange = function () {
+        if (x.readyState !== 4) return;
+        if (x.status < 200 || x.status >= 300) { say(msgId, '가져오기 실패 (상태 ' + x.status + ')', 'warn'); return; }
+        var data = null;
+        try { data = x.responseText && x.responseText !== 'null' ? JSON.parse(x.responseText) : null; } catch (e) {}
+        cb(data);
+      };
+      x.onerror = function () { say(msgId, '가져오기 실패 — 인터넷 연결을 확인하세요', 'warn'); };
+      x.send();
+    });
+  }
+
+  // ---- 날짜 목록 ----
+  function loadDates() {
+    say('msgList', '불러오는 중…');
+    fbGet('index', 'msgList', function (idx) {
+      idx = idx || {};
+      var dates = Object.keys(idx).sort().reverse();
+      var box = $('dateList');
+      box.textContent = '';
+      if (!dates.length) { box.appendChild(el('div', 'empty', '아직 올려둔 스냅샷이 없어요. PC·폰에서 먼저 만들어 올리세요.')); say('msgList', ''); return; }
+      dates.forEach(function (d) {
+        var info = idx[d] || {}, streamers = info.streamers || [];
+        var count = streamers.reduce(function (s, x) { return s + (x.count || 0); }, 0);
+        var names = streamers.map(function (x) { return x.nick; }).join(', ');
+        var b = el('button', 'daterow');
+        b.appendChild(el('div', 'd', day(d)));
+        b.appendChild(el('div', 's', (names || '스트리머 없음') + ' · 항목 ' + count + '개'));
+        b.onclick = function () { openDate(d); };
+        box.appendChild(b);
+      });
+      say('msgList', '');
+    });
+  }
+  $('reload').onclick = loadDates;
+  $('toList').onclick = function () { $('viewSection').style.display = 'none'; $('dateSection').style.display = ''; };
+
+  // ---- 렌더링(board.html의 렌더링을 정적 데이터용으로 가져옴) ----
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function len(s) { return Math.floor(s / 3600) + ':' + pad(Math.floor(s % 3600 / 60)) + ':' + pad(s % 60); }
+  function day(d) { var p = d.split('-'); return d + ' (' + '일월화수목금토'[new Date(p[0], p[1] - 1, p[2]).getDay()] + ')'; }
+  function isPost(v) { return v.kind === 'post'; }
+  function secOf(v) { return isPost(v) ? -1 : (v.sec || 0); }
+  function openUrl(v) {
+    return isPost(v) ? 'https://ch.sooplive.co.kr/' + encodeURIComponent(v.sid) + '/post/' + encodeURIComponent(v.no)
+                      : 'https://vod.sooplive.com/player/' + encodeURIComponent(v.no);
+  }
+  function startTime(v) {
+    var b = (v.broad || '').split(' ~ ');
+    if (!isPost(v) && b.length === 2 && b[0].length >= 16) return b[0].slice(11, 16);
+    return (v.start || '').length >= 16 ? v.start.slice(11, 16) : '';
+  }
+  function link(url, text, cls) {
+    var a = el('a', cls, text);
+    a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    return a;
+  }
+  // 댓글 속 00:12:34 같은 시각은 그 지점부터 보는 링크로 만든다(글에는 영상이 없어 링크를 만들지 않음)
+  function fillText(node, text, v) {
+    var sec = secOf(v);
+    if (sec < 0) { node.appendChild(document.createTextNode(text)); return; }
+    var re = /\b(\d{1,2}):([0-5]\d):([0-5]\d)\b/g, last = 0, m;
+    while ((m = re.exec(text))) {
+      var t = +m[1] * 3600 + +m[2] * 60 + +m[3];
+      if (t > sec) continue;
+      node.appendChild(document.createTextNode(text.slice(last, m.index)));
+      node.appendChild(link(openUrl(v) + '?change_second=' + t, m[0]));
+      last = re.lastIndex;
+    }
+    node.appendChild(document.createTextNode(text.slice(last)));
+  }
+  function comment(c, v, cls) {
+    var box = el('div', cls), who = el('div', 'who');
+    if (c.best) who.appendChild(el('span', 'tag', 'BEST'));
+    if (c.owner) who.appendChild(el('span', 'tag', '스트리머'));
+    who.appendChild(el('b', '', c.nick));
+    who.appendChild(document.createTextNode('  ' + (c.date || '').slice(0, 16) + (c.like ? '  · 좋아요 ' + c.like : '')));
+    box.appendChild(who);
+    var txt = el('div', 'txt');
+    fillText(txt, c.text || '', v);
+    if (c.img && /^https?:\/\//.test(c.img)) {
+      var im = el('img', 'cimg');
+      im.src = c.img; im.loading = 'lazy'; im.alt = '첨부 이미지·스티커'; im.referrerPolicy = 'no-referrer';
+      txt.appendChild(im);
+    } else if (c.photo) txt.appendChild(el('span', 'small', ' [이미지 첨부: 원문 페이지에서 확인]'));
+    else if (!c.text) txt.appendChild(el('span', 'small', '(스티커 또는 이모티콘)'));
+    box.appendChild(txt);
+    (c.replies || []).forEach(function (r) { box.appendChild(comment(r, v, 'r')); });
+    return box;
+  }
+  function fillBody(body, v) {
+    body.textContent = '';
+    body.appendChild(link(openUrl(v), isPost(v) ? '글 바로가기 ↗' : 'VOD 바로가기 ↗', 'go'));
+    var b = (v.broad || '').split(' ~ ');
+    if (!isPost(v) && b.length === 2) body.appendChild(el('div', 'small', '방송 ' + day(b[0].slice(0, 10)) + ' ' + b[0].slice(11, 16) +
+      ' ~ ' + (b[1].slice(0, 10) === b[0].slice(0, 10) ? '' : day(b[1].slice(0, 10)) + ' ') + b[1].slice(11, 16) + ' · 영상 길이 ' + len(v.sec || 0)));
+    body.appendChild(el('div', 'small', '조회수 ' + (v.views || 0).toLocaleString()));
+    if (v.content) { var p = el('div', 'content'); fillText(p, v.content, v); body.appendChild(p); }
+    if (v.imgs && v.imgs.length) {
+      var box = el('div', 'imgs');
+      v.imgs.forEach(function (u) {
+        if (!/^https?:\/\//.test(u)) return;
+        var a = link(u, ''), im = el('img');
+        im.src = u; im.loading = 'lazy'; im.alt = '첨부 이미지'; im.referrerPolicy = 'no-referrer';
+        a.appendChild(im); box.appendChild(a);
+      });
+      body.appendChild(box);
+    }
+    var comments = v.comments || [];
+    if (!comments.length) body.appendChild(el('div', 'c small', '댓글이 없습니다.'));
+    comments.forEach(function (c) { body.appendChild(comment(c, v, 'c')); });
+  }
+  function row(v) {
+    var item = el('div', 'item'), btn = el('button', 'row'), body = null;
+    var title = el('div', '', (isPost(v) ? '📢 ' + (v.bbs || '글') + ' · ' : '') + v.title);
+    btn.appendChild(title);
+    var t = startTime(v);
+    btn.appendChild(el('div', 'm', (t ? t + ' · ' : '') + '💬 ' + (v.cc || 0) + (isPost(v) ? ' · 조회 ' + (v.views || 0) : ' · 길이 ' + len(v.sec || 0))));
+    btn.onclick = function () {
+      if (body) { body.hidden = !body.hidden; return; }
+      body = el('div', 'body');
+      item.appendChild(body);
+      fillBody(body, v);
+    };
+    item.appendChild(btn);
+    return item;
+  }
+
+  function openDate(d) {
+    $('dateSection').style.display = 'none';
+    $('viewSection').style.display = '';
+    $('view').textContent = '';
+    say('viewMsg', day(d) + ' 불러오는 중…');
+    fbGet('data/' + d, 'viewMsg', function (data) {
+      data = data || {};
+      var view = $('view');
+      view.textContent = '';
+      var sids = Object.keys(data);
+      if (!sids.length) { view.appendChild(el('div', 'empty', '그 날짜에 저장된 항목이 없어요.')); say('viewMsg', ''); return; }
+      sids.forEach(function (sid) {
+        var s = data[sid] || {}, items = s.items || [];
+        view.appendChild(el('div', 'sname', s.nick || sid));
+        if (!items.length) { view.appendChild(el('div', 'empty', '항목이 없어요.')); return; }
+        items.forEach(function (v) { v.sid = sid; view.appendChild(row(v)); });
+      });
+      say('viewMsg', day(d));
+    });
+  }
+
+  fbUpdateAuthUI();
+})();
+</script>
+</body>
+</html>

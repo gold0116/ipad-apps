@@ -57,8 +57,10 @@
 - 게임처럼 음을 많이 내는 곳의 자동 연주는 `SFX.playMelody`를 쓴다. `liveNoteOn`은
   30초짜리 음을 예약해 노드가 한동안 남으므로, 손을 뗄 때 끊어야 하는 건반에만 쓴다.
 - Firebase는 SDK 없이 REST로 부른다. 백업은 `ipadAppsBackup`, 피아노 곡은
-  `ipadAppsSongs`. 데이터베이스 규칙이 소유자 계정만 허용하므로 새 경로를 추가하면
-  규칙에도 같은 조건으로 추가해야 한다.
+  `ipadAppsSongs`, VOD 스냅샷은 `vodSnapshots`(올리는 쪽은 `gold0116/mywork`의
+  `vod-board/snapshot.ps1`·`server.py`, 보는 쪽은 `vodsnapshot.html`). 데이터베이스
+  규칙이 소유자 계정만 허용하므로 새 경로를 추가하면 규칙에도 같은 조건으로
+  추가해야 한다.
 
 ## Git / GitHub 작업 방식
 

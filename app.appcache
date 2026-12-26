@@ -1,5 +1,5 @@
 CACHE MANIFEST
-# v201 2026-12-22
+# v202 2026-12-26
 
 version.js?v=1
 emoji.js?v=16
@@ -60,6 +60,7 @@ connectfour.html
 mymusic.html
 youtube.html
 backup.html
+vodsnapshot.html
 midi-export.html
 report.html
 dino.html
